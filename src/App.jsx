@@ -215,6 +215,9 @@ const DEFAULT_STUDENTS = [
     groupId: 'grp-1',
     startDate: '2026-11-01',
     monthlyFee: 2500,
+    usesShuttle: false,
+    shuttleFee: 0,
+    shuttleAddress: '',
     photoUrl: '',
     payments: [
       { id: 'pay-1', date: '2026-11-01', amount: 2500, note: '1. Dönem (Kayıt)' },
@@ -230,6 +233,9 @@ const DEFAULT_STUDENTS = [
     groupId: 'grp-2',
     startDate: '2026-10-15',
     monthlyFee: 2500,
+    usesShuttle: false,
+    shuttleFee: 0,
+    shuttleAddress: '',
     photoUrl: '',
     payments: [
       { id: 'pay-3', date: '2026-10-15', amount: 2500, note: '1. Dönem' },
@@ -365,6 +371,9 @@ export default function App() {
     loadStorage('s2m_v4_parent_phone', '')
   );
   const [parentLoginError, setParentLoginError] = useState('');
+
+  // Servis kutucuğu modal durumu
+  const [modalUsesShuttle, setModalUsesShuttle] = useState(false);
 
   // Toast Bildirim
   const [toast, setToast] = useState('');
@@ -690,8 +699,9 @@ export default function App() {
   const handleSaveStudent = (e) => {
     e.preventDefault();
     const f = e.target;
-    const usesShuttle = f.usesShuttle.checked;
-    const shuttleFee = usesShuttle ? Number(f.shuttleFee.value) || 0 : 0;
+    const usesShuttle = modalUsesShuttle;
+    const shuttleFee = usesShuttle ? Number(f.shuttleFee?.value) || 0 : 0;
+    const shuttleAddress = usesShuttle ? (f.shuttleAddress?.value || '').trim() : '';
     const payload = {
       name: f.name.value,
       birthYear: f.birthYear.value,
@@ -702,6 +712,7 @@ export default function App() {
       monthlyFee: Number(f.monthlyFee.value) || 2500,
       usesShuttle,
       shuttleFee,
+      shuttleAddress,
       photoUrl: studentPhotoPreview || ''
     };
     if (studentModal.data) {
@@ -722,6 +733,7 @@ export default function App() {
     }
     setStudentModal({ open: false, data: null });
     setStudentPhotoPreview('');
+    setModalUsesShuttle(false);
   };
 
   const handleDeleteStudent = (id) => {
@@ -1692,8 +1704,16 @@ export default function App() {
                             </div>
                           )}
                           {selectedStudent.usesShuttle && (
-                            <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-black">
-                              Servis Kullanıyor (+{Number(selectedStudent.shuttleFee) || 0} ₺)
+                            <div className="mt-1 space-y-0.5">
+                              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-black">
+                                Servis Kullanıyor (+{Number(selectedStudent.shuttleFee) || 0} ₺)
+                              </div>
+                              {selectedStudent.shuttleAddress && (
+                                <div className="text-[11px] text-blue-800 flex items-start gap-1">
+                                  <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-600" />
+                                  <span>{selectedStudent.shuttleAddress}</span>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -2116,6 +2136,7 @@ export default function App() {
                     <button
                       onClick={() => {
                         setStudentPhotoPreview('');
+                        setModalUsesShuttle(false);
                         setStudentModal({ open: true, data: null });
                       }}
                       className="px-4 py-2 rounded-xl bg-[#dc2626] text-white text-xs font-black flex items-center gap-1"
@@ -2165,6 +2186,12 @@ export default function App() {
                                   <div className="text-xs text-neutral-500">
                                     {s.parentName} • {s.parentPhone}
                                   </div>
+                                  {s.usesShuttle && s.shuttleAddress && (
+                                    <div className="text-[11px] text-blue-700 flex items-center gap-1 mt-0.5">
+                                      <MapPin className="w-3 h-3 shrink-0" />
+                                      <span>{s.shuttleAddress}</span>
+                                    </div>
+                                  )}
                                 </div>
                               </td>
                               <td className="p-4 text-xs">{grp?.name || '-'}</td>
@@ -2208,6 +2235,7 @@ export default function App() {
                                 <button
                                   onClick={() => {
                                     setStudentPhotoPreview(s.photoUrl || '');
+                                    setModalUsesShuttle(Boolean(s.usesShuttle));
                                     setStudentModal({ open: true, data: s });
                                   }}
                                   className="p-1.5 rounded-lg hover:bg-neutral-100"
@@ -2765,21 +2793,36 @@ export default function App() {
                 <input
                   name="usesShuttle"
                   type="checkbox"
-                  defaultChecked={studentModal.data?.usesShuttle || false}
+                  checked={modalUsesShuttle}
+                  onChange={(e) => setModalUsesShuttle(e.target.checked)}
                   className="w-4 h-4 accent-[#dc2626]"
                 />
                 Servis Kullanıyor (Ek Ücret)
               </label>
-              <div>
-                <label className="text-[10px] font-bold text-blue-700">Aylık Servis Ücreti (TL)</label>
-                <input
-                  name="shuttleFee"
-                  type="number"
-                  defaultValue={studentModal.data?.shuttleFee || 0}
-                  placeholder="Örn: 750"
-                  className="w-full px-3 py-2 rounded-xl border border-blue-200 bg-white text-sm"
-                />
-              </div>
+              {modalUsesShuttle && (
+                <div className="space-y-2 pt-1">
+                  <div>
+                    <label className="text-[10px] font-bold text-blue-700">Aylık Servis Ücreti (TL)</label>
+                    <input
+                      name="shuttleFee"
+                      type="number"
+                      defaultValue={studentModal.data?.shuttleFee || 0}
+                      placeholder="Örn: 750"
+                      className="w-full px-3 py-2 rounded-xl border border-blue-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-blue-700">Servis Adresi (Alınacak/Bırakılacak Yer)</label>
+                    <textarea
+                      name="shuttleAddress"
+                      rows={2}
+                      defaultValue={studentModal.data?.shuttleAddress || ''}
+                      placeholder="Mahalle, sokak, bina no / tarif..."
+                      className="w-full px-3 py-2 rounded-xl border border-blue-200 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setStudentModal({ open: false, data: null })} className="px-4 py-2 rounded-xl bg-neutral-100 text-sm font-bold">İptal</button>
