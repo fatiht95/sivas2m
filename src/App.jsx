@@ -559,6 +559,20 @@ export default function App() {
   // Veli Telefon ile Giriş / Çıkış
   const normalizePhone = (val) => (val || '').replace(/\D/g, '').replace(/^90/, '').replace(/^0/, '');
 
+  const handleResetParentPassword = (parentPhone, parentName) => {
+    const cleaned = normalizePhone(parentPhone);
+    if (!cleaned) {
+      showToast('Geçerli bir veli telefon numarası bulunamadı.');
+      return;
+    }
+    setParentPasswords((prev) => {
+      const next = { ...prev };
+      delete next[cleaned];
+      return next;
+    });
+    showToast(`${parentName || 'Veli'} için şifre sıfırlandı. Bir sonraki girişte yeni şifre oluşturabilir.`);
+  };
+
   const parentStudents = loggedParentPhone
     ? students.filter((s) => normalizePhone(s.parentPhone) === normalizePhone(loggedParentPhone))
     : [];
@@ -2157,6 +2171,15 @@ export default function App() {
                                   className="px-2.5 py-1.5 rounded-lg bg-neutral-100 text-xs font-bold"
                                 >
                                   Geçmiş
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    handleResetParentPassword(s.parentPhone, s.parentName)
+                                  }
+                                  title="Veli Şifresini Sıfırla"
+                                  className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-bold"
+                                >
+                                  Şifre Sıfırla
                                 </button>
                                 <button
                                   onClick={() => {
