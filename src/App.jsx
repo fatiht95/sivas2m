@@ -31,7 +31,8 @@ import {
   ExternalLink,
   LogOut,
   Lock,
-  KeyRound
+  KeyRound,
+  RotateCcw
 } from 'lucide-react';
 
 // ==================== FIREBASE BAĞLANTISI ====================
@@ -77,6 +78,12 @@ const daysBetween = (startStr, endStr) => {
   const a = new Date(startStr + 'T00:00:00');
   const b = new Date(endStr + 'T00:00:00');
   return Math.floor((b - a) / MS_PER_DAY);
+};
+
+// WhatsApp numarası formatlayıcı (905XXXXXXXXX)
+const formatWhatsAppNumber = (phone) => {
+  const digits = (phone || '').replace(/\D/g, '').replace(/^90/, '').replace(/^0/, '');
+  return digits ? `90${digits}` : '';
 };
 
 // Mesajı sohbet dizisine (thread) normalize et (eski kayıtlarla uyumlu)
@@ -347,6 +354,15 @@ export default function App() {
   const [messages, setMessages] = useState(() => loadStorage('s2m_v4_messages', DEFAULT_MESSAGES));
   const [admins, setAdmins] = useState(() => loadStorage('s2m_v4_admins', DEFAULT_ADMINS));
 
+  // Duyuru Formu State (güvenilir kayıt için kontrollü)
+  const [annTitle, setAnnTitle] = useState('');
+  const [annContent, setAnnContent] = useState('');
+
+  // Yanlışlıkla silmeye karşı onay & geri al
+  const [deleteConfirmStudent, setDeleteConfirmStudent] = useState(null);
+  const [lastDeletedStudent, setLastDeletedStudent] = useState(null);
+  const undoTimerRef = useRef(null);
+
   // Yönetici Oturumu
   const [currentAdmin, setCurrentAdmin] = useState(() => loadStorage('s2m_v4_session_admin', null));
   const [loginUsername, setLoginUsername] = useState('');
@@ -382,6 +398,37 @@ export default function App() {
     setTimeout(() => setToast(''), 3000);
   };
 
+  // WhatsApp Ödeme Hatırlatma URL'i oluşturucu
+  const getWhatsAppReminderUrl = (student) => {
+    const waNumber = formatWhatsAppNumber(student.parentPhone);
+    if (!waNumber) return null;
+    const fee = getStudentFeeStatus(student);
+    const baseFee = Number(student.monthlyFee) || 2500;
+    const shuttleFee = student.usesShuttle ? Number(student.shuttleFee) || 0 : 0;
+    const totalFee = baseFee + shuttleFee;
+    const feeDetail = student.usesShuttle
+      ? `${totalFee} ₺ (Aidat: ${baseFee} ₺ + Servis: ${shuttleFee} ₺)`
+      : `${totalFee} ₺`;
+
+    const periodText = `${fee.paidCount + 1}. Dönem`;
+    const dueStr = formatDateTR(fee.currentDueDate);
+
+    const statusLine = fee.isOverdue
+      ? `öğrencimiz *${student.name}* için *${periodText}* (${dueStr} tarihli) ödemesi *${Math.abs(fee.daysLeft)} gün gecikmiştir*.`
+      : `öğrencimiz *${student.name}* için *${periodText}* ödemesinin son tarihi *${dueStr}* (${fee.daysLeft} gün kaldı) olarak görünmektedir.`;
+
+    const msg =
+      `Merhaba *${student.parentName || 'Sayın Velimiz'}*,\n\n` +
+      `${siteSettings.academyName} ${statusLine}\n\n` +
+      `💰 *Tutar:* ${feeDetail}\n` +
+      `🏦 *Banka:* ${bankInfo.bankName}\n` +
+      `👤 *Alıcı:* ${bankInfo.accountHolder}\n` +
+      `💳 *IBAN:* ${bankInfo.iban}\n\n` +
+      `Ödeme yaptıktan sonra veli panelimizden bildirim oluşturabilirsiniz. İlginiz için teşekkür ederiz. ⚽`;
+
+    return `https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}`;
+  };
+
   // Firebase Bulut Senkronizasyonu (Gerçek Zamanlı)
   const isRemoteUpdate = useRef(false);
   const [cloudReady, setCloudReady] = useState(false);
@@ -402,7 +449,7 @@ export default function App() {
           if (data.groups) setGroups(data.groups);
           if (data.coaches) setCoaches(data.coaches);
           if (data.students) setStudents(data.students);
-          if (data.announcements) setAnnouncements(data.announcements);
+          if (Array.isArray(data.announcements)) setAnnouncements(data.announcements);
           if (data.bankInfo) setBankInfo(data.bankInfo);
           if (data.paymentNotifications) setPaymentNotifications(data.paymentNotifications);
           if (data.sponsors) setSponsors(data.sponsors);
@@ -736,9 +783,28 @@ export default function App() {
     setModalUsesShuttle(false);
   };
 
-  const handleDeleteStudent = (id) => {
-    setStudents((prev) => prev.filter((s) => s.id !== id));
-    showToast('Öğrenci silindi.');
+  const confirmDeleteStudent = (student) => {
+    setDeleteConfirmStudent(student);
+  };
+
+  const handleDeleteStudentConfirmed = () => {
+    if (!deleteConfirmStudent) return;
+    const deleted = deleteConfirmStudent;
+    setStudents((prev) => prev.filter((s) => s.id !== deleted.id));
+    setDeleteConfirmStudent(null);
+    setLastDeletedStudent(deleted);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => {
+      setLastDeletedStudent(null);
+    }, 10000);
+  };
+
+  const handleUndoDeleteStudent = () => {
+    if (!lastDeletedStudent) return;
+    setStudents((prev) => [lastDeletedStudent, ...prev]);
+    setLastDeletedStudent(null);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    showToast('Öğrenci başarıyla geri yüklendi.');
   };
 
   const handleRecordPayment = (studentId) => {
@@ -854,12 +920,18 @@ export default function App() {
 
   const handleAddAnnouncement = (e) => {
     e.preventDefault();
-    const f = e.target;
+    const title = annTitle.trim();
+    const content = annContent.trim();
+    if (!title || !content) {
+      showToast('Lütfen duyuru başlığı ve içeriğini doldurun.');
+      return;
+    }
     setAnnouncements((prev) => [
-      { id: 'ann-' + Date.now(), title: f.title.value, content: f.content.value, date: todayISO() },
+      { id: 'ann-' + Date.now(), title, content, date: todayISO() },
       ...prev
     ]);
-    f.reset();
+    setAnnTitle('');
+    setAnnContent('');
     showToast('Duyuru yayınlandı.');
   };
 
@@ -1067,6 +1139,21 @@ export default function App() {
         <div className="fixed bottom-5 right-5 z-50 bg-[#0f0f10] text-white px-5 py-3 rounded-2xl shadow-xl border border-[#dc2626] flex items-center gap-2 text-sm font-bold">
           <CheckCircle className="w-4 h-4 text-[#dc2626]" />
           {toast}
+        </div>
+      )}
+
+      {/* Öğrenci Silindi - Geri Al Bildirimi */}
+      {lastDeletedStudent && (
+        <div className="fixed bottom-5 left-5 right-5 sm:right-auto z-50 bg-[#0f0f10] text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-amber-500 flex items-center justify-between gap-4 text-sm font-bold">
+          <span>
+            <b>{lastDeletedStudent.name}</b> silindi.
+          </span>
+          <button
+            onClick={handleUndoDeleteStudent}
+            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-[#0f0f10] text-xs font-black flex items-center gap-1.5 shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> Geri Al
+          </button>
         </div>
       )}
 
@@ -2034,7 +2121,7 @@ export default function App() {
                   { id: 'coaches', label: 'Antrenörler' },
                   { id: 'sponsors', label: 'Sponsorlar' },
                   { id: 'messages', label: `Mesajlar (${messages.length})` },
-                  { id: 'announcements', label: 'Duyurular' },
+                  { id: 'announcements', label: `Duyurular (${announcements.length})` },
                   { id: 'bank', label: 'Banka Bilgileri' },
                   { id: 'site', label: 'Site & Ana Sayfa' },
                   { id: 'admins', label: 'Yöneticiler' }
@@ -2160,6 +2247,7 @@ export default function App() {
                         {students.map((s) => {
                           const fee = getStudentFeeStatus(s);
                           const grp = groups.find((g) => g.id === s.groupId);
+                          const waUrl = getWhatsAppReminderUrl(s);
                           return (
                             <tr key={s.id}>
                               <td className="p-4 flex items-center gap-3">
@@ -2217,6 +2305,17 @@ export default function App() {
                                 >
                                   Aidat Al
                                 </button>
+                                {waUrl && (
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title="WhatsApp Ödeme Hatırlatma Gönder"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-emerald-600 text-white text-xs font-bold"
+                                  >
+                                    <Send className="w-3 h-3" /> WP Hatırlat
+                                  </a>
+                                )}
                                 <button
                                   onClick={() => setHistoryModalStudent(s)}
                                   className="px-2.5 py-1.5 rounded-lg bg-neutral-100 text-xs font-bold"
@@ -2243,7 +2342,8 @@ export default function App() {
                                   <Edit3 className="w-4 h-4" />
                                 </button>
                                 <button
-                                  onClick={() => handleDeleteStudent(s.id)}
+                                  onClick={() => confirmDeleteStudent(s)}
+                                  title="Öğrenciyi Sil"
                                   className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
                                 >
                                   <Trash2 className="w-4 h-4" />
@@ -2521,28 +2621,53 @@ export default function App() {
                 <div className="space-y-4">
                   <form onSubmit={handleAddAnnouncement} className="bg-white rounded-2xl p-5 border space-y-3">
                     <h2 className="font-black">Yeni Duyuru Yayınla</h2>
-                    <input name="title" required placeholder="Duyuru Başlığı" className="w-full px-3 py-2 rounded-xl border text-sm" />
-                    <textarea name="content" required rows={2} placeholder="Duyuru içeriği..." className="w-full px-3 py-2 rounded-xl border text-sm" />
-                    <button type="submit" className="px-5 py-2 rounded-xl bg-[#dc2626] text-white text-xs font-black">
+                    <input
+                      value={annTitle}
+                      onChange={(e) => setAnnTitle(e.target.value)}
+                      required
+                      placeholder="Duyuru Başlığı"
+                      className="w-full px-3 py-2 rounded-xl border text-sm"
+                    />
+                    <textarea
+                      value={annContent}
+                      onChange={(e) => setAnnContent(e.target.value)}
+                      required
+                      rows={3}
+                      placeholder="Duyuru içeriği..."
+                      className="w-full px-3 py-2 rounded-xl border text-sm"
+                    />
+                    <button
+                      type="submit"
+                      className="px-5 py-2.5 rounded-xl bg-[#dc2626] hover:bg-red-700 text-white text-xs font-black"
+                    >
                       Yayınla
                     </button>
                   </form>
-                  <div className="space-y-2">
-                    {announcements.map((a) => (
-                      <div key={a.id} className="bg-white rounded-2xl p-4 border flex justify-between items-start gap-3">
-                        <div>
-                          <div className="font-black">{a.title}</div>
-                          <div className="text-xs text-neutral-600 mt-1">{a.content}</div>
+                  {announcements.length === 0 ? (
+                    <div className="bg-white p-8 rounded-2xl border text-center text-neutral-500 text-sm">
+                      Henüz yayınlanmış duyuru bulunmuyor.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {announcements.map((a) => (
+                        <div key={a.id} className="bg-white rounded-2xl p-4 border flex justify-between items-start gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-black">{a.title}</span>
+                              <span className="text-[11px] text-neutral-400">{formatDateTR(a.date)}</span>
+                            </div>
+                            <div className="text-xs text-neutral-600 mt-1">{a.content}</div>
+                          </div>
+                          <button
+                            onClick={() => setAnnouncements((prev) => prev.filter((x) => x.id !== a.id))}
+                            className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
-                        <button
-                          onClick={() => setAnnouncements((prev) => prev.filter((x) => x.id !== a.id))}
-                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2729,6 +2854,34 @@ export default function App() {
       )}
 
       {/* ==================== MODALLAR ==================== */}
+      {deleteConfirmStudent && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl text-center">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-red-100 text-red-600 flex items-center justify-center">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <h3 className="text-lg font-black">Öğrenciyi Sil</h3>
+            <p className="text-xs text-neutral-600">
+              <b>{deleteConfirmStudent.name}</b> adlı öğrenciyi silmek istediğinize emin misiniz?
+            </p>
+            <div className="flex gap-2 pt-2">
+              <button
+                onClick={() => setDeleteConfirmStudent(null)}
+                className="flex-1 py-2.5 rounded-xl bg-neutral-100 text-sm font-bold"
+              >
+                Vazgeç
+              </button>
+              <button
+                onClick={handleDeleteStudentConfirmed}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold"
+              >
+                Evet, Sil
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {groupModal.open && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <form onSubmit={handleSaveGroup} className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 shadow-2xl">
