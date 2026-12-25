@@ -690,6 +690,8 @@ export default function App() {
   const handleSaveStudent = (e) => {
     e.preventDefault();
     const f = e.target;
+    const usesShuttle = f.usesShuttle.checked;
+    const shuttleFee = usesShuttle ? Number(f.shuttleFee.value) || 0 : 0;
     const payload = {
       name: f.name.value,
       birthYear: f.birthYear.value,
@@ -698,6 +700,8 @@ export default function App() {
       groupId: f.groupId.value,
       startDate: f.startDate.value,
       monthlyFee: Number(f.monthlyFee.value) || 2500,
+      usesShuttle,
+      shuttleFee,
       photoUrl: studentPhotoPreview || ''
     };
     if (studentModal.data) {
@@ -730,6 +734,9 @@ export default function App() {
       prev.map((s) => {
         if (s.id !== studentId) return s;
         const count = (s.payments || []).length + 1;
+        const baseFee = Number(s.monthlyFee) || 2500;
+        const extraShuttle = s.usesShuttle ? Number(s.shuttleFee) || 0 : 0;
+        const totalFee = baseFee + extraShuttle;
         return {
           ...s,
           payments: [
@@ -737,8 +744,10 @@ export default function App() {
             {
               id: 'pay-' + Date.now(),
               date: todayISO(),
-              amount: s.monthlyFee || 2500,
-              note: `${count}. Dönem Aidatı`
+              amount: totalFee,
+              note: s.usesShuttle
+                ? `${count}. Dönem Aidat (${baseFee}₺) + Servis (${extraShuttle}₺)`
+                : `${count}. Dönem Aidatı`
             }
           ]
         };
@@ -1682,6 +1691,11 @@ export default function App() {
                               Doğum Yılı: <b>{selectedStudent.birthYear}</b>
                             </div>
                           )}
+                          {selectedStudent.usesShuttle && (
+                            <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-black">
+                              Servis Kullanıyor (+{Number(selectedStudent.shuttleFee) || 0} ₺)
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
@@ -1770,7 +1784,10 @@ export default function App() {
                               name="amount"
                               type="number"
                               required
-                              defaultValue={selectedStudent.monthlyFee || 2500}
+                              defaultValue={
+                                (Number(selectedStudent.monthlyFee) || 2500) +
+                                (selectedStudent.usesShuttle ? Number(selectedStudent.shuttleFee) || 0 : 0)
+                              }
                               className="w-full px-3 py-2 rounded-xl border text-sm"
                               placeholder="Tutar (TL)"
                             />
@@ -2137,7 +2154,14 @@ export default function App() {
                                   </div>
                                 )}
                                 <div>
-                                  <div className="font-bold">{s.name}</div>
+                                  <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                    <span>{s.name}</span>
+                                    {s.usesShuttle && (
+                                      <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-black">
+                                        Servis +{Number(s.shuttleFee) || 0} ₺
+                                      </span>
+                                    )}
+                                  </div>
                                   <div className="text-xs text-neutral-500">
                                     {s.parentName} • {s.parentPhone}
                                   </div>
@@ -2734,6 +2758,27 @@ export default function App() {
               <div>
                 <label className="text-[10px] font-bold text-neutral-500">Aylık Aidat (TL)</label>
                 <input name="monthlyFee" type="number" required defaultValue={studentModal.data?.monthlyFee || 2500} className="w-full px-3 py-2 rounded-xl border text-sm" />
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100 space-y-2">
+              <label className="flex items-center gap-2 text-xs font-black text-blue-900 cursor-pointer">
+                <input
+                  name="usesShuttle"
+                  type="checkbox"
+                  defaultChecked={studentModal.data?.usesShuttle || false}
+                  className="w-4 h-4 accent-[#dc2626]"
+                />
+                Servis Kullanıyor (Ek Ücret)
+              </label>
+              <div>
+                <label className="text-[10px] font-bold text-blue-700">Aylık Servis Ücreti (TL)</label>
+                <input
+                  name="shuttleFee"
+                  type="number"
+                  defaultValue={studentModal.data?.shuttleFee || 0}
+                  placeholder="Örn: 750"
+                  className="w-full px-3 py-2 rounded-xl border border-blue-200 bg-white text-sm"
+                />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
