@@ -1,3 +1,4 @@
+```react
 import React, { useState, useEffect, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
@@ -77,6 +78,31 @@ const daysBetween = (startStr, endStr) => {
   const a = new Date(startStr + 'T00:00:00');
   const b = new Date(endStr + 'T00:00:00');
   return Math.floor((b - a) / MS_PER_DAY);
+};
+
+// Mesajı sohbet dizisine (thread) normalize et (eski kayıtlarla uyumlu)
+const getMessageThread = (m) => {
+  if (Array.isArray(m.thread) && m.thread.length > 0) return m.thread;
+  const list = [];
+  if (m.text) {
+    list.push({
+      id: `${m.id}-0`,
+      sender: 'parent',
+      name: m.senderName || 'Veli',
+      text: m.text,
+      date: m.date || todayISO()
+    });
+  }
+  if (m.reply) {
+    list.push({
+      id: `${m.id}-1`,
+      sender: 'admin',
+      name: 'Yönetim',
+      text: m.reply,
+      date: m.date || todayISO()
+    });
+  }
+  return list;
 };
 
 // 30 günlük aidat döngüsü hesabı
@@ -262,7 +288,23 @@ const DEFAULT_MESSAGES = [
     studentId: 'stu-1',
     text: 'Hocam yeni sezon için forma bedenini ne zaman bildireceğiz?',
     reply: 'Merhaba Ahmet Bey, ilk antrenman günü tesisimizde ölçü alacağız.',
-    date: '2026-12-23'
+    date: '2026-12-23',
+    thread: [
+      {
+        id: 't-1',
+        sender: 'parent',
+        name: 'Ahmet Yılmaz',
+        text: 'Hocam yeni sezon için forma bedenini ne zaman bildireceğiz?',
+        date: '2026-12-23'
+      },
+      {
+        id: 't-2',
+        sender: 'admin',
+        name: 'Yönetim',
+        text: 'Merhaba Ahmet Bey, ilk antrenman günü tesisimizde ölçü alacağız.',
+        date: '2026-12-23'
+      }
+    ]
   }
 ];
 
@@ -831,30 +873,90 @@ export default function App() {
     showToast('Ana sayfa, logo ve iletişim ayarları kaydedildi.');
   };
 
+  // ==================== MESAJ & SOHBET ====================
   const handleSendMessage = (e, source, studentId = null) => {
     e.preventDefault();
     const f = e.target;
+    const textVal = f.text.value.trim();
+    if (!textVal) return;
+
+    // Veli Paneli'nden gönderildiğinde aynı öğrencinin mevcut sohbetine ekle
+    if (source === 'Veli Paneli' && studentId) {
+      const existing = messages.find((m) => m.studentId === studentId && m.source === 'Veli Paneli');
+      if (existing) {
+        const currentThread = getMessageThread(existing);
+        const newEntry = {
+          id: 't-' + Date.now(),
+          sender: 'parent',
+          name: f.senderName.value || existing.senderName,
+          text: textVal,
+          date: todayISO()
+        };
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === existing.id
+              ? { ...m, thread: [...currentThread, newEntry], date: todayISO() }
+              : m
+          )
+        );
+        f.reset();
+        showToast('Mesajınız sohbete eklendi.');
+        return;
+      }
+    }
+
     const newMsg = {
       id: 'msg-' + Date.now(),
       source,
       senderName: f.senderName.value,
       senderPhone: f.senderPhone?.value || '',
       studentId,
-      text: f.text.value,
+      text: textVal,
       reply: '',
-      date: todayISO()
+      date: todayISO(),
+      thread: [
+        {
+          id: 't-' + Date.now(),
+          sender: 'parent',
+          name: f.senderName.value,
+          text: textVal,
+          date: todayISO()
+        }
+      ]
     };
     setMessages((prev) => [newMsg, ...prev]);
     f.reset();
     showToast('Mesajınız yönetime iletildi.');
   };
 
-  const handleReplyMessage = (id, replyText) => {
-    if (!replyText.trim()) return;
+  const handleAppendReply = (messageId, senderType, senderName, text) => {
+    const clean = (text || '').trim();
+    if (!clean) return;
     setMessages((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, reply: replyText.trim() } : m))
+      prev.map((m) => {
+        if (m.id !== messageId) return m;
+        const currentThread = getMessageThread(m);
+        const newEntry = {
+          id: 't-' + Date.now(),
+          sender: senderType, // 'admin' | 'parent'
+          name: senderName,
+          text: clean,
+          date: todayISO()
+        };
+        return {
+          ...m,
+          reply: senderType === 'admin' ? clean : m.reply,
+          date: todayISO(),
+          thread: [...currentThread, newEntry]
+        };
+      })
     );
-    showToast('Yanıt gönderildi.');
+    showToast(senderType === 'admin' ? 'Yanıt gönderildi.' : 'Mesajınız gönderildi.');
+  };
+
+  const handleDeleteMessage = (messageId) => {
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
+    showToast('Mesaj silindi.');
   };
 
   const handleCreatePaymentNotification = (e, studentId) => {
@@ -1088,6 +1190,35 @@ export default function App() {
               ))}
             </div>
           </section>
+
+          {/* Duyurular (Ana Sayfa) */}
+          {announcements.length > 0 && (
+            <section className="max-w-7xl mx-auto px-4 pb-16">
+              <div className="text-center max-w-2xl mx-auto mb-10">
+                <span className="text-[#dc2626] text-xs font-black uppercase tracking-widest">
+                  Güncel Haberler
+                </span>
+                <h2 className="text-3xl sm:text-4xl font-black mt-1">Duyurular</h2>
+              </div>
+              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {announcements.map((a) => (
+                  <div
+                    key={a.id}
+                    className="bg-white rounded-3xl p-6 border border-neutral-200 shadow-sm space-y-2 hover:border-[#dc2626] transition-all"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-neutral-500">
+                      <span className="inline-flex items-center gap-1.5 font-black text-[#dc2626]">
+                        <Bell className="w-3.5 h-3.5" /> Duyuru
+                      </span>
+                      <span>{formatDateTR(a.date)}</span>
+                    </div>
+                    <h3 className="font-black text-lg">{a.title}</h3>
+                    <p className="text-sm text-neutral-600 leading-relaxed">{a.content}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Antrenör Kadromuz */}
           <section className="max-w-7xl mx-auto px-4 pb-16">
@@ -1478,6 +1609,26 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Duyurular (Veli Paneli) */}
+              {announcements.length > 0 && (
+                <div className="bg-white rounded-3xl p-5 border border-neutral-200 space-y-3">
+                  <h2 className="font-black text-base flex items-center gap-2">
+                    <Bell className="w-5 h-5 text-[#dc2626]" /> Güncel Duyurular
+                  </h2>
+                  <div className="space-y-2">
+                    {announcements.map((a) => (
+                      <div key={a.id} className="p-3 rounded-xl bg-red-50/60 border border-red-100">
+                        <div className="flex justify-between items-center text-xs gap-2">
+                          <span className="font-black text-[#0f0f10]">{a.title}</span>
+                          <span className="text-neutral-500 shrink-0">{formatDateTR(a.date)}</span>
+                        </div>
+                        <p className="text-xs text-neutral-700 mt-1">{a.content}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {!selectedStudent ? (
                 <div className="bg-white rounded-2xl p-8 text-center text-neutral-500">
                   Henüz kayıtlı öğrenci bulunmuyor.
@@ -1591,7 +1742,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Ödeme Bildirimi & Yönetime Mesaj */}
+                    {/* Ödeme Bildirimi & Yönetime Sohbet */}
                     <div className="grid md:grid-cols-2 gap-6">
                       <div className="bg-white rounded-3xl p-6 border border-neutral-200 space-y-4">
                         <h2 className="font-black text-lg flex items-center gap-2">
@@ -1666,49 +1817,89 @@ export default function App() {
                         )}
                       </div>
 
+                      {/* Yönetime Sohbet */}
                       <div className="bg-white rounded-3xl p-6 border border-neutral-200 space-y-4">
                         <h2 className="font-black text-lg flex items-center gap-2">
-                          <MessageSquare className="w-5 h-5 text-[#dc2626]" /> Yönetime Mesaj Yaz
+                          <MessageSquare className="w-5 h-5 text-[#dc2626]" /> Yönetimle Sohbet
                         </h2>
-                        <form
-                          onSubmit={(e) => handleSendMessage(e, 'Veli Paneli', selectedStudent.id)}
-                          className="space-y-3"
-                        >
-                          <input
-                            name="senderName"
-                            required
-                            defaultValue={selectedStudent.parentName}
-                            className="w-full px-3 py-2 rounded-xl border text-sm"
-                            placeholder="Veli Adı"
-                          />
-                          <textarea
-                            name="text"
-                            required
-                            rows={3}
-                            placeholder="Mesajınız..."
-                            className="w-full px-3 py-2 rounded-xl border text-sm"
-                          />
-                          <button
-                            type="submit"
-                            className="w-full py-2.5 rounded-xl bg-[#0f0f10] text-white font-black text-sm"
+                        {stuMessages.length === 0 ? (
+                          <form
+                            onSubmit={(e) => handleSendMessage(e, 'Veli Paneli', selectedStudent.id)}
+                            className="space-y-3"
                           >
-                            Mesaj Gönder
-                          </button>
-                        </form>
-                        {stuMessages.length > 0 && (
-                          <div className="space-y-2 pt-2 border-t">
-                            {stuMessages.map((m) => (
-                              <div key={m.id} className="p-3 rounded-xl bg-neutral-50 border text-xs space-y-1">
-                                <div className="font-bold">{m.text}</div>
-                                {m.reply ? (
-                                  <div className="text-[#dc2626] font-bold">
-                                    Yönetim Yanıtı: {m.reply}
+                            <input
+                              name="senderName"
+                              required
+                              defaultValue={selectedStudent.parentName}
+                              className="w-full px-3 py-2 rounded-xl border text-sm"
+                              placeholder="Veli Adı"
+                            />
+                            <textarea
+                              name="text"
+                              required
+                              rows={3}
+                              placeholder="Mesajınız..."
+                              className="w-full px-3 py-2 rounded-xl border text-sm"
+                            />
+                            <button
+                              type="submit"
+                              className="w-full py-2.5 rounded-xl bg-[#0f0f10] text-white font-black text-sm"
+                            >
+                              Mesaj Gönder
+                            </button>
+                          </form>
+                        ) : (
+                          <div className="space-y-4">
+                            {stuMessages.map((m) => {
+                              const thread = getMessageThread(m);
+                              return (
+                                <div key={m.id} className="space-y-3">
+                                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                                    {thread.map((t) => (
+                                      <div
+                                        key={t.id}
+                                        className={`p-3 rounded-2xl text-xs max-w-[85%] ${
+                                          t.sender === 'admin'
+                                            ? 'bg-[#0f0f10] text-white mr-auto'
+                                            : 'bg-red-50 text-[#0f0f10] border border-red-100 ml-auto'
+                                        }`}
+                                      >
+                                        <div className="font-black text-[10px] opacity-75 mb-0.5">
+                                          {t.sender === 'admin' ? 'Yönetim' : t.name} • {formatDateTR(t.date)}
+                                        </div>
+                                        <div>{t.text}</div>
+                                      </div>
+                                    ))}
                                   </div>
-                                ) : (
-                                  <div className="text-neutral-400">Yanıt bekleniyor...</div>
-                                )}
-                              </div>
-                            ))}
+                                  <form
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      handleAppendReply(
+                                        m.id,
+                                        'parent',
+                                        selectedStudent.parentName,
+                                        e.target.reply.value
+                                      );
+                                      e.target.reset();
+                                    }}
+                                    className="flex gap-2"
+                                  >
+                                    <input
+                                      name="reply"
+                                      required
+                                      placeholder="Cevap yazın..."
+                                      className="flex-1 px-3 py-2 rounded-xl border text-xs"
+                                    />
+                                    <button
+                                      type="submit"
+                                      className="px-4 py-2 rounded-xl bg-[#dc2626] hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1"
+                                    >
+                                      <Send className="w-3.5 h-3.5" /> Gönder
+                                    </button>
+                                  </form>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -2163,49 +2354,91 @@ export default function App() {
                 </div>
               )}
 
-              {/* MESAJLAR */}
+              {/* MESAJLAR (SOHBET + SİLME) */}
               {adminTab === 'messages' && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-black">Gelen Mesajlar</h2>
-                  <div className="space-y-3">
-                    {messages.map((m) => (
-                      <div key={m.id} className="bg-white rounded-2xl p-5 border space-y-2">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-black">
-                            {m.senderName} {m.senderPhone ? `• ${m.senderPhone}` : ''}
-                          </span>
-                          <span className="text-neutral-400">{m.source} • {formatDateTR(m.date)}</span>
-                        </div>
-                        <p className="text-sm">{m.text}</p>
-                        {m.reply ? (
-                          <div className="p-3 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold">
-                            Yanıtınız: {m.reply}
-                          </div>
-                        ) : (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              handleReplyMessage(m.id, e.target.reply.value);
-                            }}
-                            className="flex gap-2"
-                          >
-                            <input
-                              name="reply"
-                              required
-                              placeholder="Yanıt yazın..."
-                              className="flex-1 px-3 py-2 rounded-xl border text-xs"
-                            />
-                            <button
-                              type="submit"
-                              className="px-4 py-2 rounded-xl bg-[#0f0f10] text-white text-xs font-bold"
+                  <h2 className="text-lg font-black">Gelen Mesajlar & Sohbetler</h2>
+                  {messages.length === 0 ? (
+                    <div className="bg-white p-8 rounded-2xl border text-center text-neutral-500 text-sm">
+                      Henüz mesaj bulunmuyor.
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {messages.map((m) => {
+                        const thread = getMessageThread(m);
+                        return (
+                          <div key={m.id} className="bg-white rounded-2xl p-5 border space-y-3">
+                            <div className="flex items-center justify-between gap-2 text-xs pb-2 border-b">
+                              <div>
+                                <span className="font-black text-sm">{m.senderName}</span>
+                                {m.senderPhone && (
+                                  <span className="text-neutral-500 ml-2">{m.senderPhone}</span>
+                                )}
+                                <span className="ml-2 px-2 py-0.5 rounded-full bg-neutral-100 text-[10px] font-bold">
+                                  {m.source}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-neutral-400">{formatDateTR(m.date)}</span>
+                                <button
+                                  onClick={() => handleDeleteMessage(m.id)}
+                                  title="Mesajı Sil"
+                                  className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                              {thread.map((t) => (
+                                <div
+                                  key={t.id}
+                                  className={`p-3 rounded-2xl text-xs max-w-[85%] ${
+                                    t.sender === 'admin'
+                                      ? 'bg-[#0f0f10] text-white ml-auto'
+                                      : 'bg-neutral-100 text-[#0f0f10] mr-auto'
+                                  }`}
+                                >
+                                  <div className="font-black text-[10px] opacity-75 mb-0.5">
+                                    {t.sender === 'admin' ? 'Yönetim' : t.name} • {formatDateTR(t.date)}
+                                  </div>
+                                  <div>{t.text}</div>
+                                </div>
+                              ))}
+                            </div>
+
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                handleAppendReply(
+                                  m.id,
+                                  'admin',
+                                  currentAdmin.fullName || 'Yönetim',
+                                  e.target.reply.value
+                                );
+                                e.target.reset();
+                              }}
+                              className="flex gap-2"
                             >
-                              Yanıtla
-                            </button>
-                          </form>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                              <input
+                                name="reply"
+                                required
+                                placeholder="Sohbete yanıt yazın..."
+                                className="flex-1 px-3 py-2 rounded-xl border text-xs"
+                              />
+                              <button
+                                type="submit"
+                                className="px-4 py-2 rounded-xl bg-[#0f0f10] hover:bg-[#dc2626] text-white text-xs font-bold flex items-center gap-1"
+                              >
+                                <Send className="w-3.5 h-3.5" /> Yanıtla
+                              </button>
+                            </form>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2604,3 +2837,4 @@ export default function App() {
     </div>
   );
 }
+```
