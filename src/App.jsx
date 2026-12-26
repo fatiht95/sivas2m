@@ -394,8 +394,12 @@ const DEFAULT_ADMINS = [
 
 // ==================== ANA BİLEŞEN ====================
 export default function App() {
-  const [view, setView] = useState('home');
-  const [adminTab, setAdminTab] = useState('overview');
+  // Sayfa yenilendiğinde aynı ekranda ve sekmede kalması için localStorage'dan yükle
+  const [view, setView] = useState(() => loadStorage('s2m_v4_view', 'home'));
+  const [adminTab, setAdminTab] = useState(() => loadStorage('s2m_v4_admin_tab', 'overview'));
+
+  useEffect(() => localStorage.setItem('s2m_v4_view', JSON.stringify(view)), [view]);
+  useEffect(() => localStorage.setItem('s2m_v4_admin_tab', JSON.stringify(adminTab)), [adminTab]);
 
   // Kalıcı Veriler
   const [mission, setMission] = useState(() => loadStorage('s2m_v4_mission', DEFAULT_MISSION));
