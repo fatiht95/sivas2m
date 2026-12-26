@@ -38,7 +38,10 @@ import {
   TrendingDown,
   Shirt,
   HeartPulse,
-  FileText
+  FileText,
+  Download,
+  Search,
+  Image as ImageIcon
 } from 'lucide-react';
 
 // ==================== FIREBASE BAĞLANTISI ====================
@@ -62,7 +65,7 @@ try {
 const CLOUD_DOC_REF = db ? doc(db, 'sivas2m', 'appData') : null;
 
 // ==================== RAKİP FORMA BEDEN LİSTESİ ====================
-const JERSEY_SET_PRICE = 1000; // Forma + Şort + Çorap
+const JERSEY_SET_PRICE = 1000;
 
 const JERSEY_SIZES = [
   { code: '116', label: '116 (0-2 YAŞ)' },
@@ -115,8 +118,10 @@ const daysBetween = (startStr, endStr) => {
   return Math.floor((b - a) / MS_PER_DAY);
 };
 
+const normalizePhone = (val) => (val || '').replace(/\D/g, '').replace(/^90/, '').replace(/^0/, '');
+
 const formatWhatsAppNumber = (phone) => {
-  const digits = (phone || '').replace(/\D/g, '').replace(/^90/, '').replace(/^0/, '');
+  const digits = normalizePhone(phone);
   return digits ? `90${digits}` : '';
 };
 
@@ -169,6 +174,28 @@ const loadStorage = (key, fallback) => {
   }
 };
 
+// Excel uyumlu CSV indirme (Türkçe karakterler için UTF-8 BOM)
+const downloadCSV = (filename, headers, rows) => {
+  const escapeCell = (val) => {
+    const str = String(val ?? '').replace(/"/g, '""');
+    return `"${str}"`;
+  };
+  const csvContent =
+    '\uFEFF' +
+    [headers.map(escapeCell).join(';'), ...rows.map((r) => r.map(escapeCell).join(';'))].join(
+      '\r\n'
+    );
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+};
+
 // ==================== VARSAYILAN VERİLER ====================
 const DEFAULT_MISSION = {
   title: 'Sivas’ta Geleceğin Futbolcularını Yetiştiriyoruz',
@@ -187,6 +214,7 @@ const DEFAULT_SITE_SETTINGS = {
   tagline: 'Geleceğin Yıldızları',
   seasonBadge: 'Sezon Açılışı: 8 Ocak 2027',
   logoUrl: '',
+  jerseyImageUrl: '',
   phone1: '0553 635 18 52',
   phone1Label: 'Muhammed Demir',
   phone2: '0543 788 80 31',
@@ -393,6 +421,17 @@ export default function App() {
   const [jerseyOrders, setJerseyOrders] = useState(() =>
     loadStorage('s2m_v4_jersey_orders', [])
   );
+  const [galleryItems, setGalleryItems] = useState(() =>
+    loadStorage('s2m_v4_gallery', [])
+  );
+
+  // Öğrenci Arama & Filtreleme State
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentFilter, setStudentFilter] = useState('all'); // 'all' | 'shuttle' | 'overdue' | 'siblings'
+
+  // Galeri Formu State
+  const [galleryTitle, setGalleryTitle] = useState('');
+  const [galleryPreview, setGalleryPreview] = useState('');
 
   // Duyuru Formu State
   const [annTitle, setAnnTitle] = useState('');
@@ -405,7 +444,7 @@ export default function App() {
   const [finDate, setFinDate] = useState(todayISO());
   const [finNote, setFinNote] = useState('');
 
-  // Sağlık Raporu Modal (Yönetici görüntüleme)
+  // Sağlık Raporu Modal
   const [healthModalStudent, setHealthModalStudent] = useState(null);
 
   // Yanlışlıkla silmeye karşı onay & geri al
@@ -446,6 +485,107 @@ export default function App() {
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3000);
+  };
+
+  // Kardeş sayısı hesaplama (aynı telefon numarasına kayıtlı öğrenciler)
+  const phoneCounts = students.reduce((acc, s) => {
+    const key = normalizePhone(s.parentPhone);
+    if (key) acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+
+  const isSiblingStudent = (student) => {
+    const key = normalizePhone(student.parentPhone);
+    return key ? (phoneCounts[key] || 0) >= 2 : false;
+  };
+
+  // Filtrelenmiş Öğrenciler
+  const filteredStudents = students.filter((s) => {
+    const q = studentSearch.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      (s.name || '').toLowerCase().includes(q) ||
+      (s.parentName || '').toLowerCase().includes(q) ||
+      (s.parentPhone || '').toLowerCase().includes(q) ||
+      (s.shuttleAddress || '').toLowerCase().includes(q);
+
+    if (!matchesSearch) return false;
+    if (studentFilter === 'shuttle') return Boolean(s.usesShuttle);
+    if (studentFilter === 'overdue') return getStudentFeeStatus(s).isOverdue;
+    if (studentFilter === 'siblings') return isSiblingStudent(s);
+    return true;
+  });
+
+  // Excel / CSV İndirme İşlemleri
+  const handleExportStudentsCSV = () => {
+    const headers = [
+      'Öğrenci Adı',
+      'Doğum Yılı',
+      'Grup',
+      'Veli Adı',
+      'Veli Telefon',
+      'Kardeş Kaydı',
+      'Servis',
+      'Servis Ücreti (TL)',
+      'Servis Adresi',
+      'Aylık Aidat (TL)',
+      'Toplam Aylık (TL)',
+      'Başlangıç Tarihi',
+      'Ödenen Dönem',
+      'Aidat Durumu'
+    ];
+    const rows = filteredStudents.map((s) => {
+      const fee = getStudentFeeStatus(s);
+      const grp = groups.find((g) => g.id === s.groupId);
+      const baseFee = Number(s.monthlyFee) || 2500;
+      const shFee = s.usesShuttle ? Number(s.shuttleFee) || 0 : 0;
+      return [
+        s.name,
+        s.birthYear || '',
+        grp?.name || '',
+        s.parentName,
+        s.parentPhone,
+        isSiblingStudent(s) ? 'Evet' : 'Hayır',
+        s.usesShuttle ? 'Evet' : 'Hayır',
+        shFee,
+        s.shuttleAddress || '',
+        baseFee,
+        baseFee + shFee,
+        formatDateTR(s.startDate),
+        fee.paidCount,
+        fee.isOverdue ? `${Math.abs(fee.daysLeft)} gün gecikti` : `${fee.daysLeft} gün kaldı`
+      ];
+    });
+    downloadCSV(`sivas2m-ogrenciler-${todayISO()}.csv`, headers, rows);
+    showToast('Öğrenci listesi (CSV/Excel) indirildi.');
+  };
+
+  const handleExportFinanceCSV = () => {
+    const headers = ['Tür', 'Kategori', 'Açıklama', 'Tarih', 'Tutar (TL)'];
+    const rows = financeRecords.map((r) => [
+      r.type === 'income' ? 'Gelir' : 'Gider',
+      r.category,
+      r.note || '',
+      formatDateTR(r.date),
+      r.type === 'income' ? r.amount : -Math.abs(Number(r.amount) || 0)
+    ]);
+    downloadCSV(`sivas2m-kasa-raporu-${todayISO()}.csv`, headers, rows);
+    showToast('Kasa raporu (CSV/Excel) indirildi.');
+  };
+
+  // Toplu Duyuru / WhatsApp Kopyalama
+  const handleCopyAnnouncementForWP = (title, content) => {
+    const text =
+      `📢 *${siteSettings.academyName}*\n\n` +
+      `*${title}*\n${content}\n\n` +
+      `Bilgilerinize sunarız. ⚽`;
+    navigator.clipboard?.writeText(text);
+    showToast('WhatsApp duyuru metni kopyalandı!');
+  };
+
+  const handleCopyTemplate = (label, text) => {
+    navigator.clipboard?.writeText(text);
+    showToast(`"${label}" şablonu kopyalandı!`);
   };
 
   // WhatsApp Ödeme Hatırlatma URL'i oluşturucu
@@ -508,6 +648,7 @@ export default function App() {
           if (data.parentPasswords) setParentPasswords(data.parentPasswords);
           if (Array.isArray(data.financeRecords)) setFinanceRecords(data.financeRecords);
           if (Array.isArray(data.jerseyOrders)) setJerseyOrders(data.jerseyOrders);
+          if (Array.isArray(data.galleryItems)) setGalleryItems(data.galleryItems);
           setTimeout(() => {
             isRemoteUpdate.current = false;
           }, 300);
@@ -540,6 +681,7 @@ export default function App() {
         parentPasswords,
         financeRecords,
         jerseyOrders,
+        galleryItems,
         updatedAt: new Date().toISOString()
       }).catch((err) => console.warn('Firestore kaydetme hatası:', err));
     }, 600);
@@ -559,7 +701,8 @@ export default function App() {
     admins,
     parentPasswords,
     financeRecords,
-    jerseyOrders
+    jerseyOrders,
+    galleryItems
   ]);
 
   // localStorage Kayıt
@@ -596,6 +739,10 @@ export default function App() {
     [jerseyOrders]
   );
   useEffect(
+    () => localStorage.setItem('s2m_v4_gallery', JSON.stringify(galleryItems)),
+    [galleryItems]
+  );
+  useEffect(
     () => localStorage.setItem('s2m_v4_session_admin', JSON.stringify(currentAdmin)),
     [currentAdmin]
   );
@@ -621,7 +768,7 @@ export default function App() {
   const [adminModal, setAdminModal] = useState({ open: false, data: null });
   const [historyModalStudent, setHistoryModalStudent] = useState(null);
 
-  // Fotoğraf Küçültme (profil: 240px, sağlık raporu: 650px okunabilir)
+  // Fotoğraf Küçültme
   const handlePhotoFileChange = (e, setPreview, maxSize = 240) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -654,6 +801,32 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
+  // ==================== GALERİ ====================
+  const handleAddGalleryItem = (e) => {
+    e.preventDefault();
+    if (!galleryPreview) {
+      showToast('Lütfen önce bir fotoğraf seçin.');
+      return;
+    }
+    setGalleryItems((prev) => [
+      {
+        id: 'gal-' + Date.now(),
+        title: galleryTitle.trim() || 'Antrenman Karesi',
+        imageUrl: galleryPreview,
+        date: todayISO()
+      },
+      ...prev
+    ]);
+    setGalleryTitle('');
+    setGalleryPreview('');
+    showToast('Fotoğraf galeriye eklendi.');
+  };
+
+  const handleDeleteGalleryItem = (id) => {
+    setGalleryItems((prev) => prev.filter((g) => g.id !== id));
+    showToast('Fotoğraf galeriden silindi.');
+  };
+
   // ==================== GİRİŞ / ÇIKIŞ ====================
   const handleAdminLogin = (e) => {
     e.preventDefault();
@@ -675,8 +848,6 @@ export default function App() {
     setCurrentAdmin(null);
     showToast('Yönetici oturumu kapatıldı.');
   };
-
-  const normalizePhone = (val) => (val || '').replace(/\D/g, '').replace(/^90/, '').replace(/^0/, '');
 
   const handleResetParentPassword = (parentPhone, parentName) => {
     const cleaned = normalizePhone(parentPhone);
@@ -848,7 +1019,6 @@ export default function App() {
     setModalUsesShuttle(false);
   };
 
-  // Veli sağlık notu güncelleme
   const handleSaveHealthNote = (e, studentId) => {
     e.preventDefault();
     const note = (e.target.healthNote.value || '').trim();
@@ -914,18 +1084,16 @@ export default function App() {
     e.preventDefault();
     const f = e.target;
     const size = f.size.value;
-    const jerseyNo = (f.jerseyNo.value || '').trim();
-    const backName = (f.backName.value || '').trim().toUpperCase();
     const existing = jerseyOrders.find((j) => j.studentId === student.id);
     if (existing) {
       setJerseyOrders((prev) =>
         prev.map((j) =>
           j.studentId === student.id
-            ? { ...j, size, jerseyNo, backName, price: JERSEY_SET_PRICE, updatedAt: todayISO() }
+            ? { ...j, size, price: JERSEY_SET_PRICE, updatedAt: todayISO() }
             : j
         )
       );
-      showToast('Forma beden ve sipariş bilginiz güncellendi.');
+      showToast('Forma beden bilginiz güncellendi.');
     } else {
       setJerseyOrders((prev) => [
         {
@@ -935,8 +1103,6 @@ export default function App() {
           parentName: student.parentName,
           parentPhone: student.parentPhone,
           size,
-          jerseyNo,
-          backName,
           price: JERSEY_SET_PRICE,
           status: 'pending',
           date: todayISO()
@@ -959,7 +1125,7 @@ export default function App() {
     showToast('Forma kaydı silindi.');
   };
 
-  // ==================== GELİR & GİDER (KASA - SADECE YÖNETİCİ) ====================
+  // ==================== GELİR & GİDER ====================
   const handleAddFinanceRecord = (e) => {
     e.preventDefault();
     const amountNum = Number(finAmount);
@@ -1269,12 +1435,17 @@ export default function App() {
     showToast('Ödeme bildirimi reddedildi.');
   };
 
+  const handleDeleteNotification = (notifId) => {
+    setPaymentNotifications((prev) => prev.filter((n) => n.id !== notifId));
+    showToast('Ödeme bildirimi silindi.');
+  };
+
   const copyIban = () => {
     navigator.clipboard?.writeText(bankInfo.iban);
     showToast('IBAN panoya kopyalandı.');
   };
 
-  // Özet İstatistikler (Yalnızca Yönetici panelinde gösterilir)
+  // Özet İstatistikler
   const overdueStudents = students.filter((s) => getStudentFeeStatus(s).isOverdue);
   const pendingNotifications = paymentNotifications.filter((n) => n.status === 'pending');
   const totalCollected = students.reduce(
@@ -1311,7 +1482,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Öğrenci Silindi - Geri Al Bildirimi */}
+      {/* Öğrenci Silindi - Geri Al */}
       {lastDeletedStudent && (
         <div className="fixed bottom-5 left-5 right-5 sm:right-auto z-50 bg-[#0f0f10] text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-amber-500 flex items-center justify-between gap-4 text-sm font-bold">
           <span>
@@ -1510,6 +1681,36 @@ export default function App() {
             </section>
           )}
 
+          {/* Antrenman Fotoğraf Galerisi */}
+          {galleryItems.length > 0 && (
+            <section className="max-w-7xl mx-auto px-4 pb-16">
+              <div className="text-center max-w-2xl mx-auto mb-10">
+                <span className="text-[#dc2626] text-xs font-black uppercase tracking-widest">
+                  Sahadan Kareler
+                </span>
+                <h2 className="text-3xl sm:text-4xl font-black mt-1">Antrenman Galerimiz</h2>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                {galleryItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="bg-white rounded-2xl overflow-hidden border border-neutral-200 shadow-sm group"
+                  >
+                    <img
+                      src={item.imageUrl}
+                      alt={item.title}
+                      className="w-full h-44 object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <div className="p-3">
+                      <div className="font-bold text-xs truncate">{item.title}</div>
+                      <div className="text-[10px] text-neutral-400">{formatDateTR(item.date)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Antrenör Kadromuz */}
           <section className="max-w-7xl mx-auto px-4 pb-16">
             <div className="text-center max-w-2xl mx-auto mb-10">
@@ -1628,7 +1829,7 @@ export default function App() {
                         Ara
                       </a>
                       <a
-                        href={`https://wa.me/${siteSettings.whatsapp1 || '90' + siteSettings.phone1.replace(/\D/g, '').replace(/^0/, '')}`}
+                        href={`https://wa.me/${siteSettings.whatsapp1 || '90' + normalizePhone(siteSettings.phone1)}`}
                         target="_blank"
                         rel="noreferrer"
                         className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
@@ -1652,7 +1853,7 @@ export default function App() {
                         Ara
                       </a>
                       <a
-                        href={`https://wa.me/${siteSettings.whatsapp2 || '90' + siteSettings.phone2.replace(/\D/g, '').replace(/^0/, '')}`}
+                        href={`https://wa.me/${siteSettings.whatsapp2 || '90' + normalizePhone(siteSettings.phone2)}`}
                         target="_blank"
                         rel="noreferrer"
                         className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
@@ -1894,7 +2095,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Duyurular (Veli Paneli) */}
+              {/* Duyurular */}
               {announcements.length > 0 && (
                 <div className="bg-white rounded-3xl p-5 border border-neutral-200 space-y-3">
                   <h2 className="font-black text-base flex items-center gap-2">
@@ -1946,7 +2147,14 @@ export default function App() {
                           </div>
                         )}
                         <div>
-                          <div className="text-xl font-black">{selectedStudent.name}</div>
+                          <div className="text-xl font-black flex items-center gap-2 flex-wrap">
+                            <span>{selectedStudent.name}</span>
+                            {isSiblingStudent(selectedStudent) && (
+                              <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 text-[10px] font-black">
+                                Kardeş Kaydı
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-neutral-500">
                             Veli: <b>{selectedStudent.parentName}</b> • {selectedStudent.parentPhone}
                           </div>
@@ -2002,7 +2210,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Sağlık Bilgisi & Raporu (Veli) */}
+                    {/* Sağlık Bilgisi & Raporu */}
                     <div className="bg-white rounded-3xl p-6 border border-neutral-200 space-y-4">
                       <div>
                         <h2 className="font-black text-lg flex items-center gap-2">
@@ -2089,7 +2297,7 @@ export default function App() {
                       )}
                     </div>
 
-                    {/* Forma / Şort / Çorap Sipariş & Beden Seçimi (1.000 TL) */}
+                    {/* Forma / Şort / Çorap Sipariş & Beden Seçimi */}
                     <div className="bg-white rounded-3xl p-6 border border-neutral-200 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
@@ -2097,7 +2305,7 @@ export default function App() {
                             <Shirt className="w-5 h-5 text-[#dc2626]" /> Forma + Şort + Çorap Seti
                           </h2>
                           <p className="text-xs text-neutral-500">
-                            Resmi Sivas 2M Futbol Okulu takımı (Rakip Forma Beden Listesi)
+                            Formalar <b>numarasız ve isimsiz</b> teslim edilmektedir. Dileyen kendisi yazdırabilir.
                           </p>
                         </div>
                         <span className="px-4 py-1.5 rounded-full bg-red-50 text-[#dc2626] font-black text-sm self-start sm:self-auto">
@@ -2105,12 +2313,24 @@ export default function App() {
                         </span>
                       </div>
 
+                      {siteSettings.jerseyImageUrl && (
+                        <div className="flex justify-center bg-neutral-50 rounded-2xl p-4 border border-neutral-200">
+                          <img
+                            src={siteSettings.jerseyImageUrl}
+                            alt="Sivas 2M Futbol Okulu Forma Seti"
+                            className="max-h-72 object-contain rounded-xl"
+                          />
+                        </div>
+                      )}
+
                       <form
                         onSubmit={(e) => handleSaveJerseyOrder(e, selectedStudent)}
-                        className="grid sm:grid-cols-4 gap-3 items-end"
+                        className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end"
                       >
-                        <div className="sm:col-span-2">
-                          <label className="text-[11px] font-bold text-neutral-500">Beden Seçiniz</label>
+                        <div className="flex-1">
+                          <label className="text-[11px] font-bold text-neutral-500">
+                            Beden Seçiniz (Rakip Forma Beden Listesi)
+                          </label>
                           <select
                             name="size"
                             required
@@ -2124,59 +2344,40 @@ export default function App() {
                             ))}
                           </select>
                         </div>
-                        <div>
-                          <label className="text-[11px] font-bold text-neutral-500">Forma No (Ops.)</label>
-                          <input
-                            name="jerseyNo"
-                            defaultValue={stuJersey?.jerseyNo || ''}
-                            placeholder="Örn: 10"
-                            className="w-full px-3 py-2.5 rounded-xl border text-sm mt-1"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[11px] font-bold text-neutral-500">Sırt İsmi (Ops.)</label>
-                          <input
-                            name="backName"
-                            defaultValue={stuJersey?.backName || ''}
-                            placeholder="Örn: KEREM"
-                            className="w-full px-3 py-2.5 rounded-xl border text-sm mt-1 uppercase"
-                          />
-                        </div>
-                        <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
-                          {stuJersey ? (
-                            <div className="text-xs flex items-center gap-2">
-                              <span
-                                className={`px-2.5 py-1 rounded-full font-black ${
-                                  stuJersey.status === 'delivered'
-                                    ? 'bg-emerald-100 text-emerald-700'
-                                    : stuJersey.status === 'paid'
-                                    ? 'bg-blue-100 text-blue-700'
-                                    : 'bg-amber-100 text-amber-700'
-                                }`}
-                              >
-                                {stuJersey.status === 'delivered'
-                                  ? 'Teslim Edildi'
-                                  : stuJersey.status === 'paid'
-                                  ? 'Ödendi (Hazırlanıyor)'
-                                  : 'Talep Alındı (Ödeme Bekliyor)'}
-                              </span>
-                              <span className="text-neutral-500">
-                                Seçili Beden: <b>{stuJersey.size}</b>
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-neutral-400">
-                              İsteğe bağlıdır. Kaydettikten sonra ödemeyi IBAN üzerinden yapabilirsiniz.
-                            </span>
-                          )}
-                          <button
-                            type="submit"
-                            className="px-6 py-2.5 rounded-xl bg-[#0f0f10] hover:bg-[#dc2626] text-white text-xs font-black transition-colors"
-                          >
-                            {stuJersey ? 'Beden / Siparişi Güncelle' : 'Forma Seti Talep Et (1.000 ₺)'}
-                          </button>
-                        </div>
+                        <button
+                          type="submit"
+                          className="px-6 py-2.5 rounded-xl bg-[#0f0f10] hover:bg-[#dc2626] text-white text-xs font-black transition-colors whitespace-nowrap"
+                        >
+                          {stuJersey ? 'Beden / Siparişi Güncelle' : 'Forma Seti Talep Et (1.000 ₺)'}
+                        </button>
                       </form>
+
+                      {stuJersey ? (
+                        <div className="text-xs flex items-center gap-2 pt-1">
+                          <span
+                            className={`px-2.5 py-1 rounded-full font-black ${
+                              stuJersey.status === 'delivered'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : stuJersey.status === 'paid'
+                                ? 'bg-blue-100 text-blue-700'
+                                : 'bg-amber-100 text-amber-700'
+                            }`}
+                          >
+                            {stuJersey.status === 'delivered'
+                              ? 'Teslim Edildi'
+                              : stuJersey.status === 'paid'
+                              ? 'Ödendi (Hazırlanıyor)'
+                              : 'Talep Alındı (Ödeme Bekliyor)'}
+                          </span>
+                          <span className="text-neutral-500">
+                            Seçili Beden: <b>{stuJersey.size}</b>
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-neutral-400 block">
+                          İsteğe bağlıdır. Kaydettikten sonra ödemeyi IBAN üzerinden yapabilirsiniz.
+                        </span>
+                      )}
                     </div>
 
                     {/* Grup & IBAN */}
@@ -2458,6 +2659,7 @@ export default function App() {
                   { id: 'students', label: 'Öğrenciler & Aidat' },
                   { id: 'jerseys', label: `Forma & Bedenler (${jerseyOrders.length})` },
                   { id: 'finance', label: 'Gelir & Gider (Kasa)' },
+                  { id: 'gallery', label: `Galeri (${galleryItems.length})` },
                   {
                     id: 'notifications',
                     label: `Ödeme Bildirimleri (${pendingNotifications.length})`
@@ -2512,6 +2714,80 @@ export default function App() {
                 </div>
               )}
 
+              {/* GALERİ YÖNETİMİ */}
+              {adminTab === 'gallery' && (
+                <div className="space-y-4">
+                  <form onSubmit={handleAddGalleryItem} className="bg-white rounded-2xl p-5 border space-y-3">
+                    <h2 className="font-black text-lg flex items-center gap-2">
+                      <ImageIcon className="w-5 h-5 text-[#dc2626]" /> Antrenman Fotoğrafı Ekle
+                    </h2>
+                    <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                      <input
+                        value={galleryTitle}
+                        onChange={(e) => setGalleryTitle(e.target.value)}
+                        placeholder="Başlık (Örn: Cumartesi Antrenmanı, Turnuva...)"
+                        className="flex-1 px-3 py-2 rounded-xl border text-sm"
+                      />
+                      <label className="px-4 py-2 rounded-xl bg-[#0f0f10] text-white text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5">
+                        <Camera className="w-4 h-4" />
+                        {galleryPreview ? 'Fotoğraf Değiştir' : 'Fotoğraf Seç'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handlePhotoFileChange(e, setGalleryPreview, 640)}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        className="px-5 py-2 rounded-xl bg-[#dc2626] hover:bg-red-700 text-white text-xs font-black"
+                      >
+                        Galeriye Ekle
+                      </button>
+                    </div>
+                    {galleryPreview && (
+                      <div className="pt-2">
+                        <img
+                          src={galleryPreview}
+                          alt="Önizleme"
+                          className="h-32 rounded-xl object-cover border"
+                        />
+                      </div>
+                    )}
+                  </form>
+
+                  {galleryItems.length === 0 ? (
+                    <div className="bg-white p-8 rounded-2xl border text-center text-neutral-500 text-sm">
+                      Henüz galeriye fotoğraf eklenmemiş. Eklediğiniz fotoğraflar Ana Sayfa'da görünür.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                      {galleryItems.map((item) => (
+                        <div key={item.id} className="bg-white rounded-2xl overflow-hidden border">
+                          <img
+                            src={item.imageUrl}
+                            alt={item.title}
+                            className="w-full h-40 object-cover"
+                          />
+                          <div className="p-3 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-xs truncate">{item.title}</div>
+                              <div className="text-[10px] text-neutral-400">{formatDateTR(item.date)}</div>
+                            </div>
+                            <button
+                              onClick={() => handleDeleteGalleryItem(item.id)}
+                              className="p-1.5 rounded-lg hover:bg-red-50 text-red-600 shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* FORMA & BEDENLER */}
               {adminTab === 'jerseys' && (
                 <div className="space-y-4">
@@ -2519,11 +2795,65 @@ export default function App() {
                     <div>
                       <h2 className="text-lg font-black">Forma + Şort + Çorap Siparişleri (1.000 ₺)</h2>
                       <p className="text-xs text-neutral-500">
-                        Velilerin panelden seçtiği Rakip Forma bedenleri ve sipariş durumları.
+                        Formalar numarasız ve isimsizdir. Velilerin seçtiği bedenleri aşağıda görebilirsiniz.
                       </p>
                     </div>
                     <div className="px-4 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-black">
                       Ödenen Forma Geliri: {totalJerseyPaid.toLocaleString('tr-TR')} ₺
+                    </div>
+                  </div>
+
+                  {/* Forma Görseli Yükleme */}
+                  <div className="bg-white rounded-2xl p-5 border flex flex-col sm:flex-row sm:items-center gap-4">
+                    {siteSettings.jerseyImageUrl ? (
+                      <img
+                        src={siteSettings.jerseyImageUrl}
+                        alt="Forma Görseli"
+                        className="w-24 h-24 rounded-xl object-contain bg-neutral-50 border p-1 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-24 h-24 rounded-xl bg-neutral-100 text-neutral-400 flex items-center justify-center border shrink-0">
+                        <Shirt className="w-8 h-8" />
+                      </div>
+                    )}
+                    <div className="space-y-2 flex-1">
+                      <div className="font-black text-sm">Forma Seti Görseli (Veli Panelinde Görünür)</div>
+                      <p className="text-xs text-neutral-500">
+                        Forma fotoğrafını yüklediğinizde veliler kendi panelinde beden seçerken görebilir.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <label className="px-4 py-2 rounded-xl bg-[#0f0f10] hover:bg-[#dc2626] text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 transition-colors">
+                          <Camera className="w-4 h-4" />
+                          {siteSettings.jerseyImageUrl ? 'Forma Resmini Değiştir' : 'Forma Resmi Yükle'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) =>
+                              handlePhotoFileChange(
+                                e,
+                                (url) => {
+                                  setSiteSettings((prev) => ({ ...prev, jerseyImageUrl: url }));
+                                  showToast('Forma görseli yüklendi.');
+                                },
+                                650
+                              )
+                            }
+                            className="hidden"
+                          />
+                        </label>
+                        {siteSettings.jerseyImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSiteSettings((prev) => ({ ...prev, jerseyImageUrl: '' }));
+                              showToast('Forma görseli kaldırıldı.');
+                            }}
+                            className="px-3 py-2 rounded-xl bg-red-50 text-red-600 text-xs font-bold"
+                          >
+                            Resmi Kaldır
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -2554,7 +2884,6 @@ export default function App() {
                           <tr>
                             <th className="p-4">Öğrenci / Veli</th>
                             <th className="p-4">Beden</th>
-                            <th className="p-4">No / Sırt İsmi</th>
                             <th className="p-4">Tutar</th>
                             <th className="p-4">Durum</th>
                             <th className="p-4 text-right">İşlem</th>
@@ -2570,10 +2899,6 @@ export default function App() {
                                 </div>
                               </td>
                               <td className="p-4 font-black text-[#dc2626]">{j.size}</td>
-                              <td className="p-4 text-xs">
-                                {j.jerseyNo ? `#${j.jerseyNo}` : '-'}{' '}
-                                {j.backName ? `• ${j.backName}` : ''}
-                              </td>
                               <td className="p-4 font-bold">{(Number(j.price) || JERSEY_SET_PRICE).toLocaleString('tr-TR')} ₺</td>
                               <td className="p-4">
                                 <select
@@ -2609,9 +2934,19 @@ export default function App() {
                 </div>
               )}
 
-              {/* GELİR & GİDER (KASA - SADECE YÖNETİCİ) */}
+              {/* GELİR & GİDER (KASA) */}
               {adminTab === 'finance' && (
                 <div className="space-y-5">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
+                    <h2 className="text-lg font-black">Kasa & Bütçe Yönetimi</h2>
+                    <button
+                      onClick={handleExportFinanceCSV}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5"
+                    >
+                      <Download className="w-4 h-4" /> Kasa Raporu (CSV) İndir
+                    </button>
+                  </div>
+
                   <div className="grid sm:grid-cols-3 gap-4">
                     <div className="bg-white rounded-2xl p-5 border border-emerald-200">
                       <div className="text-xs font-bold text-neutral-500 flex items-center gap-1">
@@ -2804,22 +3139,73 @@ export default function App() {
                 </div>
               )}
 
-              {/* ÖĞRENCİLER & AİDAT */}
+              {/* ÖĞRENCİLER & AİDAT (ARAMA, FİLTRELEME, EXCEL CSV, KARDEŞ ROZETİ) */}
               {adminTab === 'students' && (
                 <div className="space-y-4">
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <h2 className="text-lg font-black">Öğrenciler & 30 Günlük Aidat Takibi</h2>
-                    <button
-                      onClick={() => {
-                        setStudentPhotoPreview('');
-                        setModalUsesShuttle(false);
-                        setStudentModal({ open: true, data: null });
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[#dc2626] text-white text-xs font-black flex items-center gap-1"
-                    >
-                      <Plus className="w-4 h-4" /> Öğrenci Ekle
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={handleExportStudentsCSV}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5"
+                      >
+                        <Download className="w-4 h-4" /> Excel (CSV) İndir
+                      </button>
+                      <button
+                        onClick={() => {
+                          setStudentPhotoPreview('');
+                          setModalUsesShuttle(false);
+                          setStudentModal({ open: true, data: null });
+                        }}
+                        className="px-4 py-2 rounded-xl bg-[#dc2626] text-white text-xs font-black flex items-center gap-1"
+                      >
+                        <Plus className="w-4 h-4" /> Öğrenci Ekle
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Arama ve Filtre Çubuğu */}
+                  <div className="bg-white rounded-2xl p-4 border space-y-3">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        value={studentSearch}
+                        onChange={(e) => setStudentSearch(e.target.value)}
+                        placeholder="Öğrenci adı, veli adı, telefon veya servis adresi ara..."
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border text-sm"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'all', label: `Tümü (${students.length})` },
+                        {
+                          id: 'shuttle',
+                          label: `Servis Kullananlar (${students.filter((s) => s.usesShuttle).length})`
+                        },
+                        {
+                          id: 'overdue',
+                          label: `Aidatı Gecikenler (${overdueStudents.length})`
+                        },
+                        {
+                          id: 'siblings',
+                          label: `Kardeş Kayıtları (${students.filter((s) => isSiblingStudent(s)).length})`
+                        }
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          onClick={() => setStudentFilter(f.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                            studentFilter === f.id
+                              ? 'bg-[#0f0f10] text-white'
+                              : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="bg-white rounded-2xl border overflow-x-auto">
                     <table className="w-full text-sm text-left">
                       <thead className="bg-neutral-50 text-xs uppercase text-neutral-500">
@@ -2833,123 +3219,137 @@ export default function App() {
                         </tr>
                       </thead>
                       <tbody className="divide-y">
-                        {students.map((s) => {
-                          const fee = getStudentFeeStatus(s);
-                          const grp = groups.find((g) => g.id === s.groupId);
-                          const waUrl = getWhatsAppReminderUrl(s);
-                          const hasHealth = Boolean(s.healthNote || s.healthReportUrl);
-                          return (
-                            <tr key={s.id}>
-                              <td className="p-4 flex items-center gap-3">
-                                {s.photoUrl ? (
-                                  <img
-                                    src={s.photoUrl}
-                                    alt={s.name}
-                                    className="w-10 h-10 rounded-xl object-cover border"
-                                  />
-                                ) : (
-                                  <div className="w-10 h-10 rounded-xl bg-[#0f0f10] text-white flex items-center justify-center font-black text-xs">
-                                    {s.name.slice(0, 2).toUpperCase()}
-                                  </div>
-                                )}
-                                <div>
-                                  <div className="font-bold flex items-center gap-1.5 flex-wrap">
-                                    <span>{s.name}</span>
-                                    {s.usesShuttle && (
-                                      <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-black">
-                                        Servis +{Number(s.shuttleFee) || 0} ₺
-                                      </span>
-                                    )}
-                                    {hasHealth && (
-                                      <button
-                                        onClick={() => setHealthModalStudent(s)}
-                                        className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-black inline-flex items-center gap-1 hover:bg-red-200"
-                                      >
-                                        <HeartPulse className="w-3 h-3" /> Sağlık / Rapor
-                                      </button>
-                                    )}
-                                  </div>
-                                  <div className="text-xs text-neutral-500">
-                                    {s.parentName} • {s.parentPhone}
-                                  </div>
-                                  {s.usesShuttle && s.shuttleAddress && (
-                                    <div className="text-[11px] text-blue-700 flex items-center gap-1 mt-0.5">
-                                      <MapPin className="w-3 h-3 shrink-0" />
-                                      <span>{s.shuttleAddress}</span>
+                        {filteredStudents.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="p-8 text-center text-neutral-500 text-sm">
+                              Arama veya filtreye uygun öğrenci bulunamadı.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredStudents.map((s) => {
+                            const fee = getStudentFeeStatus(s);
+                            const grp = groups.find((g) => g.id === s.groupId);
+                            const waUrl = getWhatsAppReminderUrl(s);
+                            const hasHealth = Boolean(s.healthNote || s.healthReportUrl);
+                            const sibling = isSiblingStudent(s);
+                            return (
+                              <tr key={s.id}>
+                                <td className="p-4 flex items-center gap-3">
+                                  {s.photoUrl ? (
+                                    <img
+                                      src={s.photoUrl}
+                                      alt={s.name}
+                                      className="w-10 h-10 rounded-xl object-cover border"
+                                    />
+                                  ) : (
+                                    <div className="w-10 h-10 rounded-xl bg-[#0f0f10] text-white flex items-center justify-center font-black text-xs">
+                                      {s.name.slice(0, 2).toUpperCase()}
                                     </div>
                                   )}
-                                </div>
-                              </td>
-                              <td className="p-4 text-xs">{grp?.name || '-'}</td>
-                              <td className="p-4 text-xs">{formatDateTR(s.startDate)}</td>
-                              <td className="p-4 text-xs font-bold">{fee.paidCount} Dönem</td>
-                              <td className="p-4 text-xs">
-                                <span
-                                  className={`px-2 py-1 rounded-full font-black ${
-                                    fee.isOverdue
-                                      ? 'bg-red-100 text-red-700'
-                                      : 'bg-emerald-100 text-emerald-700'
-                                  }`}
-                                >
-                                  {fee.isOverdue
-                                    ? `${Math.abs(fee.daysLeft)} gün gecikti`
-                                    : `${fee.daysLeft} gün kaldı`}
-                                </span>
-                              </td>
-                              <td className="p-4 text-right space-x-1 whitespace-nowrap">
-                                <button
-                                  onClick={() => handleRecordPayment(s.id)}
-                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-                                >
-                                  Aidat Al
-                                </button>
-                                {waUrl && (
-                                  <a
-                                    href={waUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    title="WhatsApp Ödeme Hatırlatma Gönder"
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-emerald-600 text-white text-xs font-bold"
+                                  <div>
+                                    <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                      <span>{s.name}</span>
+                                      {sibling && (
+                                        <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 text-[10px] font-black">
+                                          Kardeş Kaydı
+                                        </span>
+                                      )}
+                                      {s.usesShuttle && (
+                                        <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-black">
+                                          Servis +{Number(s.shuttleFee) || 0} ₺
+                                        </span>
+                                      )}
+                                      {hasHealth && (
+                                        <button
+                                          onClick={() => setHealthModalStudent(s)}
+                                          className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-black inline-flex items-center gap-1 hover:bg-red-200"
+                                        >
+                                          <HeartPulse className="w-3 h-3" /> Sağlık / Rapor
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div className="text-xs text-neutral-500">
+                                      {s.parentName} • {s.parentPhone}
+                                    </div>
+                                    {s.usesShuttle && s.shuttleAddress && (
+                                      <div className="text-[11px] text-blue-700 flex items-center gap-1 mt-0.5">
+                                        <MapPin className="w-3 h-3 shrink-0" />
+                                        <span>{s.shuttleAddress}</span>
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="p-4 text-xs">{grp?.name || '-'}</td>
+                                <td className="p-4 text-xs">{formatDateTR(s.startDate)}</td>
+                                <td className="p-4 text-xs font-bold">{fee.paidCount} Dönem</td>
+                                <td className="p-4 text-xs">
+                                  <span
+                                    className={`px-2 py-1 rounded-full font-black ${
+                                      fee.isOverdue
+                                        ? 'bg-red-100 text-red-700'
+                                        : 'bg-emerald-100 text-emerald-700'
+                                    }`}
                                   >
-                                    <Send className="w-3 h-3" /> WP Hatırlat
-                                  </a>
-                                )}
-                                <button
-                                  onClick={() => setHistoryModalStudent(s)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-neutral-100 text-xs font-bold"
-                                >
-                                  Geçmiş
-                                </button>
-                                <button
-                                  onClick={() =>
-                                    handleResetParentPassword(s.parentPhone, s.parentName)
-                                  }
-                                  title="Veli Şifresini Sıfırla"
-                                  className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-bold"
-                                >
-                                  Şifre Sıfırla
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    setStudentPhotoPreview(s.photoUrl || '');
-                                    setModalUsesShuttle(Boolean(s.usesShuttle));
-                                    setStudentModal({ open: true, data: s });
-                                  }}
-                                  className="p-1.5 rounded-lg hover:bg-neutral-100"
-                                >
-                                  <Edit3 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => confirmDeleteStudent(s)}
-                                  title="Öğrenciyi Sil"
-                                  className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
+                                    {fee.isOverdue
+                                      ? `${Math.abs(fee.daysLeft)} gün gecikti`
+                                      : `${fee.daysLeft} gün kaldı`}
+                                  </span>
+                                </td>
+                                <td className="p-4 text-right space-x-1 whitespace-nowrap">
+                                  <button
+                                    onClick={() => handleRecordPayment(s.id)}
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                                  >
+                                    Aidat Al
+                                  </button>
+                                  {waUrl && (
+                                    <a
+                                      href={waUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title="WhatsApp Ödeme Hatırlatma Gönder"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-emerald-600 text-white text-xs font-bold"
+                                    >
+                                      <Send className="w-3 h-3" /> WP Hatırlat
+                                    </a>
+                                  )}
+                                  <button
+                                    onClick={() => setHistoryModalStudent(s)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-neutral-100 text-xs font-bold"
+                                  >
+                                    Geçmiş
+                                  </button>
+                                  <button
+                                    onClick={() =>
+                                      handleResetParentPassword(s.parentPhone, s.parentName)
+                                    }
+                                    title="Veli Şifresini Sıfırla"
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-bold"
+                                  >
+                                    Şifre Sıfırla
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setStudentPhotoPreview(s.photoUrl || '');
+                                      setModalUsesShuttle(Boolean(s.usesShuttle));
+                                      setStudentModal({ open: true, data: s });
+                                    }}
+                                    className="p-1.5 rounded-lg hover:bg-neutral-100"
+                                  >
+                                    <Edit3 className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    onClick={() => confirmDeleteStudent(s)}
+                                    title="Öğrenciyi Sil"
+                                    className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -3008,6 +3408,13 @@ export default function App() {
                                   {n.status === 'approved' ? 'Onaylandı' : 'Reddedildi'}
                                 </span>
                               )}
+                              <button
+                                onClick={() => handleDeleteNotification(n.id)}
+                                title="Bildirimi Sil / Kaldır"
+                                className="p-2 rounded-xl hover:bg-red-50 text-red-600"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
                             </div>
                           </div>
                         );
@@ -3214,7 +3621,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* DUYURULAR */}
+              {/* DUYURULAR & TOPLU WHATSAPP ŞABLONLARI */}
               {adminTab === 'announcements' && (
                 <div className="space-y-4">
                   <form onSubmit={handleAddAnnouncement} className="bg-white rounded-2xl p-5 border space-y-3">
@@ -3241,6 +3648,50 @@ export default function App() {
                       Yayınla
                     </button>
                   </form>
+
+                  {/* Hızlı Toplu WhatsApp Mesaj Şablonları */}
+                  <div className="bg-white rounded-2xl p-5 border space-y-3">
+                    <div className="font-black text-sm">Hızlı Toplu WhatsApp Şablonları</div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyTemplate(
+                            'Hava Durumu / İptal',
+                            `📢 *${siteSettings.academyName}*\n\nDeğerli velilerimiz, olumsuz hava koşulları nedeniyle bugünkü antrenmanımız iptal edilmiştir. Telafi günü ayrıca bildirilecektir. ⚽`
+                          )
+                        }
+                        className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Copy className="w-3.5 h-3.5" /> Hava Durumu İptal Şablonu
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyTemplate(
+                            'Saat Hatırlatma',
+                            `📢 *${siteSettings.academyName}*\n\nDeğerli velilerimiz, antrenmanlarımız planlanan saatlerde Üniversite Yolu kapalı tesisimizde yapılacaktır. Çocuklarımızın en az 10 dakika öncesinde hazır bulunmasını rica ederiz. ⚽`
+                          )
+                        }
+                        className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Copy className="w-3.5 h-3.5" /> Antrenman Hatırlatma
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyTemplate(
+                            'Aidat Hatırlatma',
+                            `📢 *${siteSettings.academyName}*\n\nDeğerli velilerimiz, aylık aidat ödemelerinizi veli panelimiz üzerinden kontrol edebilir ve ödeme bildirimi oluşturabilirsiniz.\nIBAN: ${bankInfo.iban}\nTeşekkür ederiz. ⚽`
+                          )
+                        }
+                        className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Copy className="w-3.5 h-3.5" /> Genel Aidat Hatırlatma
+                      </button>
+                    </div>
+                  </div>
+
                   {announcements.length === 0 ? (
                     <div className="bg-white p-8 rounded-2xl border text-center text-neutral-500 text-sm">
                       Henüz yayınlanmış duyuru bulunmuyor.
@@ -3249,12 +3700,19 @@ export default function App() {
                     <div className="space-y-2">
                       {announcements.map((a) => (
                         <div key={a.id} className="bg-white rounded-2xl p-4 border flex justify-between items-start gap-3">
-                          <div>
-                            <div className="flex items-center gap-2">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-black">{a.title}</span>
                               <span className="text-[11px] text-neutral-400">{formatDateTR(a.date)}</span>
                             </div>
-                            <div className="text-xs text-neutral-600 mt-1">{a.content}</div>
+                            <div className="text-xs text-neutral-600">{a.content}</div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyAnnouncementForWP(a.title, a.content)}
+                              className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#25D366]/15 hover:bg-[#25D366]/25 text-emerald-800 text-[11px] font-bold"
+                            >
+                              <Copy className="w-3 h-3" /> WP Grubu İçin Kopyala
+                            </button>
                           </div>
                           <button
                             onClick={() => setAnnouncements((prev) => prev.filter((x) => x.id !== a.id))}
