@@ -32,7 +32,13 @@ import {
   LogOut,
   Lock,
   KeyRound,
-  RotateCcw
+  RotateCcw,
+  Wallet,
+  TrendingUp,
+  TrendingDown,
+  Shirt,
+  HeartPulse,
+  FileText
 } from 'lucide-react';
 
 // ==================== FIREBASE BAĞLANTISI ====================
@@ -54,6 +60,35 @@ try {
 }
 
 const CLOUD_DOC_REF = db ? doc(db, 'sivas2m', 'appData') : null;
+
+// ==================== RAKİP FORMA BEDEN LİSTESİ ====================
+const JERSEY_SET_PRICE = 1000; // Forma + Şort + Çorap
+
+const JERSEY_SIZES = [
+  { code: '116', label: '116 (0-2 YAŞ)' },
+  { code: '128', label: '128 (3-4 YAŞ)' },
+  { code: '140', label: '140 (5-6 YAŞ)' },
+  { code: '152', label: '152 (7-8 YAŞ)' },
+  { code: '164', label: '164 (9-10 YAŞ)' },
+  { code: '176', label: '176 (11-12 YAŞ)' },
+  { code: 'XSMALL', label: 'XSMALL (13-14 YAŞ)' },
+  { code: 'SMALL', label: 'SMALL (48-59 KİLO)' },
+  { code: 'MEDIUM', label: 'MEDIUM (60-70 KİLO)' },
+  { code: 'LARGE', label: 'LARGE (70-81 KİLO)' },
+  { code: 'XLARGE', label: 'XLARGE (82-101 KİLO)' },
+  { code: '2XLARGE', label: '2XLARGE (102-110 KİLO)' },
+  { code: '3XLARGE', label: '3XLARGE (111-119 KİLO)' },
+  { code: '4XLARGE', label: '4XLARGE (120-128 KİLO)' },
+  { code: '5XLARGE', label: '5XLARGE (129-135 KİLO)' }
+];
+
+const EXPENSE_CATEGORIES = [
+  'Halı Saha Kirası',
+  'Servis Ücreti',
+  'Forma & Malzeme',
+  'Antrenör Ödemesi',
+  'Diğer Gider'
+];
 
 // ==================== YARDIMCI FONKSİYONLAR ====================
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -80,13 +115,11 @@ const daysBetween = (startStr, endStr) => {
   return Math.floor((b - a) / MS_PER_DAY);
 };
 
-// WhatsApp numarası formatlayıcı (905XXXXXXXXX)
 const formatWhatsAppNumber = (phone) => {
   const digits = (phone || '').replace(/\D/g, '').replace(/^90/, '').replace(/^0/, '');
   return digits ? `90${digits}` : '';
 };
 
-// Mesajı sohbet dizisine (thread) normalize et (eski kayıtlarla uyumlu)
 const getMessageThread = (m) => {
   if (Array.isArray(m.thread) && m.thread.length > 0) return m.thread;
   const list = [];
@@ -111,7 +144,6 @@ const getMessageThread = (m) => {
   return list;
 };
 
-// 30 günlük aidat döngüsü hesabı
 const getStudentFeeStatus = (student) => {
   const start = student.startDate || todayISO();
   const paidCount = (student.payments || []).length;
@@ -128,7 +160,6 @@ const getStudentFeeStatus = (student) => {
   };
 };
 
-// localStorage yardımcıları
 const loadStorage = (key, fallback) => {
   try {
     const raw = localStorage.getItem(key);
@@ -225,6 +256,8 @@ const DEFAULT_STUDENTS = [
     usesShuttle: false,
     shuttleFee: 0,
     shuttleAddress: '',
+    healthNote: '',
+    healthReportUrl: '',
     photoUrl: '',
     payments: [
       { id: 'pay-1', date: '2026-11-01', amount: 2500, note: '1. Dönem (Kayıt)' },
@@ -243,6 +276,8 @@ const DEFAULT_STUDENTS = [
     usesShuttle: false,
     shuttleFee: 0,
     shuttleAddress: '',
+    healthNote: '',
+    healthReportUrl: '',
     photoUrl: '',
     payments: [
       { id: 'pay-3', date: '2026-10-15', amount: 2500, note: '1. Dönem' },
@@ -331,7 +366,6 @@ const DEFAULT_ADMINS = [
 
 // ==================== ANA BİLEŞEN ====================
 export default function App() {
-  // Görünüm: 'home' | 'parent' | 'admin'
   const [view, setView] = useState('home');
   const [adminTab, setAdminTab] = useState('overview');
 
@@ -353,10 +387,26 @@ export default function App() {
   const [sponsors, setSponsors] = useState(() => loadStorage('s2m_v4_sponsors', DEFAULT_SPONSORS));
   const [messages, setMessages] = useState(() => loadStorage('s2m_v4_messages', DEFAULT_MESSAGES));
   const [admins, setAdmins] = useState(() => loadStorage('s2m_v4_admins', DEFAULT_ADMINS));
+  const [financeRecords, setFinanceRecords] = useState(() =>
+    loadStorage('s2m_v4_finance', [])
+  );
+  const [jerseyOrders, setJerseyOrders] = useState(() =>
+    loadStorage('s2m_v4_jersey_orders', [])
+  );
 
-  // Duyuru Formu State (güvenilir kayıt için kontrollü)
+  // Duyuru Formu State
   const [annTitle, setAnnTitle] = useState('');
   const [annContent, setAnnContent] = useState('');
+
+  // Gelir / Gider Formu State
+  const [finType, setFinType] = useState('expense');
+  const [finCategory, setFinCategory] = useState(EXPENSE_CATEGORIES[0]);
+  const [finAmount, setFinAmount] = useState('');
+  const [finDate, setFinDate] = useState(todayISO());
+  const [finNote, setFinNote] = useState('');
+
+  // Sağlık Raporu Modal (Yönetici görüntüleme)
+  const [healthModalStudent, setHealthModalStudent] = useState(null);
 
   // Yanlışlıkla silmeye karşı onay & geri al
   const [deleteConfirmStudent, setDeleteConfirmStudent] = useState(null);
@@ -378,7 +428,7 @@ export default function App() {
   const [parentPhoneInput, setParentPhoneInput] = useState('');
   const [parentPasswordInput, setParentPasswordInput] = useState('');
   const [parentConfirmPassword, setParentConfirmPassword] = useState('');
-  const [parentAuthStep, setParentAuthStep] = useState('phone'); // 'phone' | 'set_password' | 'enter_password'
+  const [parentAuthStep, setParentAuthStep] = useState('phone');
   const [pendingParentPhone, setPendingParentPhone] = useState('');
   const [parentPasswords, setParentPasswords] = useState(() =>
     loadStorage('s2m_v4_parent_passwords', {})
@@ -429,7 +479,7 @@ export default function App() {
     return `https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}`;
   };
 
-  // Firebase Bulut Senkronizasyonu (Gerçek Zamanlı)
+  // Firebase Bulut Senkronizasyonu
   const isRemoteUpdate = useRef(false);
   const [cloudReady, setCloudReady] = useState(false);
 
@@ -456,6 +506,8 @@ export default function App() {
           if (data.messages) setMessages(data.messages);
           if (data.admins) setAdmins(data.admins);
           if (data.parentPasswords) setParentPasswords(data.parentPasswords);
+          if (Array.isArray(data.financeRecords)) setFinanceRecords(data.financeRecords);
+          if (Array.isArray(data.jerseyOrders)) setJerseyOrders(data.jerseyOrders);
           setTimeout(() => {
             isRemoteUpdate.current = false;
           }, 300);
@@ -486,6 +538,8 @@ export default function App() {
         messages,
         admins,
         parentPasswords,
+        financeRecords,
+        jerseyOrders,
         updatedAt: new Date().toISOString()
       }).catch((err) => console.warn('Firestore kaydetme hatası:', err));
     }, 600);
@@ -503,7 +557,9 @@ export default function App() {
     sponsors,
     messages,
     admins,
-    parentPasswords
+    parentPasswords,
+    financeRecords,
+    jerseyOrders
   ]);
 
   // localStorage Kayıt
@@ -532,6 +588,14 @@ export default function App() {
   useEffect(() => localStorage.setItem('s2m_v4_messages', JSON.stringify(messages)), [messages]);
   useEffect(() => localStorage.setItem('s2m_v4_admins', JSON.stringify(admins)), [admins]);
   useEffect(
+    () => localStorage.setItem('s2m_v4_finance', JSON.stringify(financeRecords)),
+    [financeRecords]
+  );
+  useEffect(
+    () => localStorage.setItem('s2m_v4_jersey_orders', JSON.stringify(jerseyOrders)),
+    [jerseyOrders]
+  );
+  useEffect(
     () => localStorage.setItem('s2m_v4_session_admin', JSON.stringify(currentAdmin)),
     [currentAdmin]
   );
@@ -557,8 +621,8 @@ export default function App() {
   const [adminModal, setAdminModal] = useState({ open: false, data: null });
   const [historyModalStudent, setHistoryModalStudent] = useState(null);
 
-  // Fotoğraf Küçültme (localStorage dostu 240x240 JPEG)
-  const handlePhotoFileChange = (e, setPreview) => {
+  // Fotoğraf Küçültme (profil: 240px, sağlık raporu: 650px okunabilir)
+  const handlePhotoFileChange = (e, setPreview, maxSize = 240) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -566,7 +630,7 @@ export default function App() {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const max = 240;
+        const max = maxSize;
         let { width, height } = img;
         if (width > height) {
           if (width > max) {
@@ -612,7 +676,6 @@ export default function App() {
     showToast('Yönetici oturumu kapatıldı.');
   };
 
-  // Veli Telefon ile Giriş / Çıkış
   const normalizePhone = (val) => (val || '').replace(/\D/g, '').replace(/^90/, '').replace(/^0/, '');
 
   const handleResetParentPassword = (parentPhone, parentName) => {
@@ -773,6 +836,8 @@ export default function App() {
       const newStu = {
         ...payload,
         id: 'stu-' + Date.now(),
+        healthNote: '',
+        healthReportUrl: '',
         payments: []
       };
       setStudents((prev) => [...prev, newStu]);
@@ -781,6 +846,16 @@ export default function App() {
     setStudentModal({ open: false, data: null });
     setStudentPhotoPreview('');
     setModalUsesShuttle(false);
+  };
+
+  // Veli sağlık notu güncelleme
+  const handleSaveHealthNote = (e, studentId) => {
+    e.preventDefault();
+    const note = (e.target.healthNote.value || '').trim();
+    setStudents((prev) =>
+      prev.map((s) => (s.id === studentId ? { ...s, healthNote: note } : s))
+    );
+    showToast('Sağlık bilgisi kaydedildi.');
   };
 
   const confirmDeleteStudent = (student) => {
@@ -832,6 +907,85 @@ export default function App() {
       })
     );
     showToast('Aidat ödemesi işlendi (30 gün yenilendi).');
+  };
+
+  // ==================== FORMA SİPARİŞ & BEDEN ====================
+  const handleSaveJerseyOrder = (e, student) => {
+    e.preventDefault();
+    const f = e.target;
+    const size = f.size.value;
+    const jerseyNo = (f.jerseyNo.value || '').trim();
+    const backName = (f.backName.value || '').trim().toUpperCase();
+    const existing = jerseyOrders.find((j) => j.studentId === student.id);
+    if (existing) {
+      setJerseyOrders((prev) =>
+        prev.map((j) =>
+          j.studentId === student.id
+            ? { ...j, size, jerseyNo, backName, price: JERSEY_SET_PRICE, updatedAt: todayISO() }
+            : j
+        )
+      );
+      showToast('Forma beden ve sipariş bilginiz güncellendi.');
+    } else {
+      setJerseyOrders((prev) => [
+        {
+          id: 'jrs-' + Date.now(),
+          studentId: student.id,
+          studentName: student.name,
+          parentName: student.parentName,
+          parentPhone: student.parentPhone,
+          size,
+          jerseyNo,
+          backName,
+          price: JERSEY_SET_PRICE,
+          status: 'pending',
+          date: todayISO()
+        },
+        ...prev
+      ]);
+      showToast('Forma seti (1.000 ₺) talebiniz alındı.');
+    }
+  };
+
+  const handleUpdateJerseyStatus = (orderId, status) => {
+    setJerseyOrders((prev) =>
+      prev.map((j) => (j.id === orderId ? { ...j, status } : j))
+    );
+    showToast('Forma sipariş durumu güncellendi.');
+  };
+
+  const handleDeleteJerseyOrder = (orderId) => {
+    setJerseyOrders((prev) => prev.filter((j) => j.id !== orderId));
+    showToast('Forma kaydı silindi.');
+  };
+
+  // ==================== GELİR & GİDER (KASA - SADECE YÖNETİCİ) ====================
+  const handleAddFinanceRecord = (e) => {
+    e.preventDefault();
+    const amountNum = Number(finAmount);
+    if (!amountNum || amountNum <= 0) {
+      showToast('Lütfen geçerli bir tutar giriniz.');
+      return;
+    }
+    setFinanceRecords((prev) => [
+      {
+        id: 'fin-' + Date.now(),
+        type: finType,
+        category: finType === 'expense' ? finCategory : 'Ekstra Gelir',
+        amount: amountNum,
+        date: finDate || todayISO(),
+        note: finNote.trim()
+      },
+      ...prev
+    ]);
+    setFinAmount('');
+    setFinNote('');
+    showToast(finType === 'expense' ? 'Gider kaydedildi.' : 'Gelir kaydedildi.');
+  };
+
+  const handleDeleteFinanceRecord = (id) => {
+    setFinanceRecords((prev) => prev.filter((r) => r.id !== id));
+    showToast('Kasa kaydı silindi.');
   };
 
   const handleSaveCoach = (e) => {
@@ -979,14 +1133,12 @@ export default function App() {
     showToast('Ana sayfa, logo ve iletişim ayarları kaydedildi.');
   };
 
-  // ==================== MESAJ & SOHBET ====================
   const handleSendMessage = (e, source, studentId = null) => {
     e.preventDefault();
     const f = e.target;
     const textVal = f.text.value.trim();
     if (!textVal) return;
 
-    // Veli Paneli'nden gönderildiğinde aynı öğrencinin mevcut sohbetine ekle
     if (source === 'Veli Paneli' && studentId) {
       const existing = messages.find((m) => m.studentId === studentId && m.source === 'Veli Paneli');
       if (existing) {
@@ -1044,7 +1196,7 @@ export default function App() {
         const currentThread = getMessageThread(m);
         const newEntry = {
           id: 't-' + Date.now(),
-          sender: senderType, // 'admin' | 'parent'
+          sender: senderType,
           name: senderName,
           text: clean,
           date: todayISO()
@@ -1122,13 +1274,30 @@ export default function App() {
     showToast('IBAN panoya kopyalandı.');
   };
 
-  // Özet İstatistikler
+  // Özet İstatistikler (Yalnızca Yönetici panelinde gösterilir)
   const overdueStudents = students.filter((s) => getStudentFeeStatus(s).isOverdue);
   const pendingNotifications = paymentNotifications.filter((n) => n.status === 'pending');
   const totalCollected = students.reduce(
     (sum, s) => sum + (s.payments || []).reduce((pSum, p) => pSum + (Number(p.amount) || 0), 0),
     0
   );
+  const totalExtraIncome = financeRecords
+    .filter((r) => r.type === 'income')
+    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+  const totalExpenses = financeRecords
+    .filter((r) => r.type === 'expense')
+    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+  const totalJerseyPaid = jerseyOrders
+    .filter((j) => j.status === 'paid' || j.status === 'delivered')
+    .reduce((sum, j) => sum + (Number(j.price) || JERSEY_SET_PRICE), 0);
+  const totalIncomeAll = totalCollected + totalExtraIncome + totalJerseyPaid;
+  const netBalance = totalIncomeAll - totalExpenses;
+
+  const jerseySizeSummary = jerseyOrders.reduce((acc, j) => {
+    acc[j.size] = (acc[j.size] || 0) + 1;
+    return acc;
+  }, {});
+
   const selectedStudent =
     parentStudents.find((s) => s.id === selectedParentStudentId) || parentStudents[0] || null;
 
@@ -1312,7 +1481,7 @@ export default function App() {
             </div>
           </section>
 
-          {/* Duyurular (Ana Sayfa) */}
+          {/* Duyurular */}
           {announcements.length > 0 && (
             <section className="max-w-7xl mx-auto px-4 pb-16">
               <div className="text-center max-w-2xl mx-auto mb-10">
@@ -1600,11 +1769,6 @@ export default function App() {
                   {parentAuthStep === 'enter_password' &&
                     'Devam etmek için daha önce belirlediğiniz şifreyi giriniz.'}
                 </p>
-                {parentAuthStep === 'phone' && (
-                  <p className="text-[11px] text-neutral-400">
-                    (Örnek: <b>0532 111 22 33</b> veya <b>0533 444 55 66</b>)
-                  </p>
-                )}
               </div>
 
               {parentAuthStep === 'phone' && (
@@ -1763,6 +1927,7 @@ export default function App() {
                 const stuMessages = messages.filter(
                   (m) => m.studentId === selectedStudent.id
                 );
+                const stuJersey = jerseyOrders.find((j) => j.studentId === selectedStudent.id);
 
                 return (
                   <div className="space-y-6">
@@ -1835,6 +2000,183 @@ export default function App() {
                           {fee.isOverdue ? 'Aidat Gecikti' : 'Aidat Güncel'}
                         </span>
                       </div>
+                    </div>
+
+                    {/* Sağlık Bilgisi & Raporu (Veli) */}
+                    <div className="bg-white rounded-3xl p-6 border border-neutral-200 space-y-4">
+                      <div>
+                        <h2 className="font-black text-lg flex items-center gap-2">
+                          <HeartPulse className="w-5 h-5 text-[#dc2626]" /> Sağlık Bilgisi & Raporu
+                        </h2>
+                        <p className="text-xs text-neutral-500">
+                          Öğrencimizin alerji, astım, kronik rahatsızlık veya bilmemiz gereken bir sağlık durumu varsa yazabilir ve sağlık raporu fotoğrafını yükleyebilirsiniz.
+                        </p>
+                      </div>
+
+                      <form
+                        key={selectedStudent.id}
+                        onSubmit={(e) => handleSaveHealthNote(e, selectedStudent.id)}
+                        className="space-y-3"
+                      >
+                        <textarea
+                          name="healthNote"
+                          rows={2}
+                          defaultValue={selectedStudent.healthNote || ''}
+                          placeholder="Örn: Toza karşı alerjisi var, astım ilacı kullanıyor, herhangi bir sorunu yok..."
+                          className="w-full px-3 py-2.5 rounded-xl border text-sm"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="px-4 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold cursor-pointer flex items-center gap-1.5">
+                              <FileText className="w-4 h-4 text-[#dc2626]" />
+                              {selectedStudent.healthReportUrl ? 'Raporu Değiştir' : 'Sağlık Raporu Yükle'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) =>
+                                  handlePhotoFileChange(
+                                    e,
+                                    (url) => {
+                                      setStudents((prev) =>
+                                        prev.map((s) =>
+                                          s.id === selectedStudent.id
+                                            ? { ...s, healthReportUrl: url }
+                                            : s
+                                        )
+                                      );
+                                      showToast('Sağlık raporu yüklendi.');
+                                    },
+                                    650
+                                  )
+                                }
+                                className="hidden"
+                              />
+                            </label>
+                            {selectedStudent.healthReportUrl && (
+                              <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-black">
+                                Rapor Yüklü ✓
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="submit"
+                            className="px-5 py-2 rounded-xl bg-[#0f0f10] hover:bg-[#dc2626] text-white text-xs font-black transition-colors"
+                          >
+                            Sağlık Notunu Kaydet
+                          </button>
+                        </div>
+                      </form>
+
+                      {selectedStudent.healthReportUrl && (
+                        <div className="pt-2 border-t flex items-center gap-3">
+                          <img
+                            src={selectedStudent.healthReportUrl}
+                            alt="Sağlık Raporu"
+                            className="w-20 h-20 rounded-xl object-cover border cursor-pointer"
+                            onClick={() => setHealthModalStudent(selectedStudent)}
+                          />
+                          <div className="text-xs space-y-1">
+                            <div className="font-bold">Yüklenen Sağlık Raporu</div>
+                            <button
+                              type="button"
+                              onClick={() => setHealthModalStudent(selectedStudent)}
+                              className="text-[#dc2626] font-bold hover:underline"
+                            >
+                              Büyük Görüntüle
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Forma / Şort / Çorap Sipariş & Beden Seçimi (1.000 TL) */}
+                    <div className="bg-white rounded-3xl p-6 border border-neutral-200 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h2 className="font-black text-lg flex items-center gap-2">
+                            <Shirt className="w-5 h-5 text-[#dc2626]" /> Forma + Şort + Çorap Seti
+                          </h2>
+                          <p className="text-xs text-neutral-500">
+                            Resmi Sivas 2M Futbol Okulu takımı (Rakip Forma Beden Listesi)
+                          </p>
+                        </div>
+                        <span className="px-4 py-1.5 rounded-full bg-red-50 text-[#dc2626] font-black text-sm self-start sm:self-auto">
+                          1.000 ₺
+                        </span>
+                      </div>
+
+                      <form
+                        onSubmit={(e) => handleSaveJerseyOrder(e, selectedStudent)}
+                        className="grid sm:grid-cols-4 gap-3 items-end"
+                      >
+                        <div className="sm:col-span-2">
+                          <label className="text-[11px] font-bold text-neutral-500">Beden Seçiniz</label>
+                          <select
+                            name="size"
+                            required
+                            defaultValue={stuJersey?.size || '152'}
+                            className="w-full px-3 py-2.5 rounded-xl border text-sm mt-1 bg-white"
+                          >
+                            {JERSEY_SIZES.map((sz) => (
+                              <option key={sz.code} value={sz.code}>
+                                {sz.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-bold text-neutral-500">Forma No (Ops.)</label>
+                          <input
+                            name="jerseyNo"
+                            defaultValue={stuJersey?.jerseyNo || ''}
+                            placeholder="Örn: 10"
+                            className="w-full px-3 py-2.5 rounded-xl border text-sm mt-1"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-bold text-neutral-500">Sırt İsmi (Ops.)</label>
+                          <input
+                            name="backName"
+                            defaultValue={stuJersey?.backName || ''}
+                            placeholder="Örn: KEREM"
+                            className="w-full px-3 py-2.5 rounded-xl border text-sm mt-1 uppercase"
+                          />
+                        </div>
+                        <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
+                          {stuJersey ? (
+                            <div className="text-xs flex items-center gap-2">
+                              <span
+                                className={`px-2.5 py-1 rounded-full font-black ${
+                                  stuJersey.status === 'delivered'
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : stuJersey.status === 'paid'
+                                    ? 'bg-blue-100 text-blue-700'
+                                    : 'bg-amber-100 text-amber-700'
+                                }`}
+                              >
+                                {stuJersey.status === 'delivered'
+                                  ? 'Teslim Edildi'
+                                  : stuJersey.status === 'paid'
+                                  ? 'Ödendi (Hazırlanıyor)'
+                                  : 'Talep Alındı (Ödeme Bekliyor)'}
+                              </span>
+                              <span className="text-neutral-500">
+                                Seçili Beden: <b>{stuJersey.size}</b>
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-neutral-400">
+                              İsteğe bağlıdır. Kaydettikten sonra ödemeyi IBAN üzerinden yapabilirsiniz.
+                            </span>
+                          )}
+                          <button
+                            type="submit"
+                            className="px-6 py-2.5 rounded-xl bg-[#0f0f10] hover:bg-[#dc2626] text-white text-xs font-black transition-colors"
+                          >
+                            {stuJersey ? 'Beden / Siparişi Güncelle' : 'Forma Seti Talep Et (1.000 ₺)'}
+                          </button>
+                        </div>
+                      </form>
                     </div>
 
                     {/* Grup & IBAN */}
@@ -2060,7 +2402,7 @@ export default function App() {
                 </div>
                 <h1 className="text-2xl font-black">Yönetici Girişi</h1>
                 <p className="text-xs text-neutral-500">
-                  Varsayılan giriş: <b>admin</b> / <b>2m2027</b>
+                  Bütçe ve tüm yönetim araçları yalnızca yöneticilere açıktır.
                 </p>
               </div>
               <form onSubmit={handleAdminLogin} className="space-y-3">
@@ -2096,7 +2438,7 @@ export default function App() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0f0f10] text-white p-5 rounded-3xl">
                 <div>
                   <span className="text-[#dc2626] text-xs font-black uppercase">
-                    Yönetim Paneli
+                    Yönetim Paneli (Gizli)
                   </span>
                   <h1 className="text-xl font-black">Hoş geldiniz, {currentAdmin.fullName}</h1>
                 </div>
@@ -2114,6 +2456,8 @@ export default function App() {
                   { id: 'overview', label: 'Özet' },
                   { id: 'groups', label: 'Gruplar' },
                   { id: 'students', label: 'Öğrenciler & Aidat' },
+                  { id: 'jerseys', label: `Forma & Bedenler (${jerseyOrders.length})` },
+                  { id: 'finance', label: 'Gelir & Gider (Kasa)' },
                   {
                     id: 'notifications',
                     label: `Ödeme Bildirimleri (${pendingNotifications.length})`
@@ -2148,9 +2492,15 @@ export default function App() {
                     <div className="text-3xl font-black mt-1">{students.length}</div>
                   </div>
                   <div className="bg-white rounded-2xl p-5 border border-neutral-200">
-                    <div className="text-xs font-bold text-neutral-500">Toplam Tahsilat</div>
+                    <div className="text-xs font-bold text-neutral-500">Toplam Tahsilat (Aidat + Forma)</div>
                     <div className="text-3xl font-black text-emerald-600 mt-1">
-                      {totalCollected.toLocaleString('tr-TR')} ₺
+                      {totalIncomeAll.toLocaleString('tr-TR')} ₺
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-2xl p-5 border border-neutral-200">
+                    <div className="text-xs font-bold text-neutral-500">Net Kasa</div>
+                    <div className={`text-3xl font-black mt-1 ${netBalance >= 0 ? 'text-emerald-600' : 'text-[#dc2626]'}`}>
+                      {netBalance.toLocaleString('tr-TR')} ₺
                     </div>
                   </div>
                   <div className="bg-white rounded-2xl p-5 border border-neutral-200">
@@ -2159,12 +2509,251 @@ export default function App() {
                       {overdueStudents.length}
                     </div>
                   </div>
-                  <div className="bg-white rounded-2xl p-5 border border-neutral-200">
-                    <div className="text-xs font-bold text-neutral-500">Bekleyen Bildirim</div>
-                    <div className="text-3xl font-black text-amber-600 mt-1">
-                      {pendingNotifications.length}
+                </div>
+              )}
+
+              {/* FORMA & BEDENLER */}
+              {adminTab === 'jerseys' && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-black">Forma + Şort + Çorap Siparişleri (1.000 ₺)</h2>
+                      <p className="text-xs text-neutral-500">
+                        Velilerin panelden seçtiği Rakip Forma bedenleri ve sipariş durumları.
+                      </p>
+                    </div>
+                    <div className="px-4 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-black">
+                      Ödenen Forma Geliri: {totalJerseyPaid.toLocaleString('tr-TR')} ₺
                     </div>
                   </div>
+
+                  {Object.keys(jerseySizeSummary).length > 0 && (
+                    <div className="bg-white rounded-2xl p-4 border space-y-2">
+                      <div className="text-xs font-black text-neutral-500 uppercase">Beden Bazlı Sipariş Özeti</div>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(jerseySizeSummary).map(([sz, count]) => (
+                          <span
+                            key={sz}
+                            className="px-3 py-1 rounded-full bg-[#0f0f10] text-white text-xs font-black"
+                          >
+                            {sz}: {count} Adet
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {jerseyOrders.length === 0 ? (
+                    <div className="bg-white p-8 rounded-2xl border text-center text-neutral-500 text-sm">
+                      Henüz velilerden forma siparişi/beden girişi gelmedi.
+                    </div>
+                  ) : (
+                    <div className="bg-white rounded-2xl border overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                        <thead className="bg-neutral-50 text-xs uppercase text-neutral-500">
+                          <tr>
+                            <th className="p-4">Öğrenci / Veli</th>
+                            <th className="p-4">Beden</th>
+                            <th className="p-4">No / Sırt İsmi</th>
+                            <th className="p-4">Tutar</th>
+                            <th className="p-4">Durum</th>
+                            <th className="p-4 text-right">İşlem</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y">
+                          {jerseyOrders.map((j) => (
+                            <tr key={j.id}>
+                              <td className="p-4">
+                                <div className="font-bold">{j.studentName}</div>
+                                <div className="text-xs text-neutral-500">
+                                  {j.parentName} • {j.parentPhone}
+                                </div>
+                              </td>
+                              <td className="p-4 font-black text-[#dc2626]">{j.size}</td>
+                              <td className="p-4 text-xs">
+                                {j.jerseyNo ? `#${j.jerseyNo}` : '-'}{' '}
+                                {j.backName ? `• ${j.backName}` : ''}
+                              </td>
+                              <td className="p-4 font-bold">{(Number(j.price) || JERSEY_SET_PRICE).toLocaleString('tr-TR')} ₺</td>
+                              <td className="p-4">
+                                <select
+                                  value={j.status}
+                                  onChange={(e) => handleUpdateJerseyStatus(j.id, e.target.value)}
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-black border ${
+                                    j.status === 'delivered'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : j.status === 'paid'
+                                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                                  }`}
+                                >
+                                  <option value="pending">Ödeme Bekliyor</option>
+                                  <option value="paid">Ödendi</option>
+                                  <option value="delivered">Teslim Edildi</option>
+                                </select>
+                              </td>
+                              <td className="p-4 text-right">
+                                <button
+                                  onClick={() => handleDeleteJerseyOrder(j.id)}
+                                  className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* GELİR & GİDER (KASA - SADECE YÖNETİCİ) */}
+              {adminTab === 'finance' && (
+                <div className="space-y-5">
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    <div className="bg-white rounded-2xl p-5 border border-emerald-200">
+                      <div className="text-xs font-bold text-neutral-500 flex items-center gap-1">
+                        <TrendingUp className="w-4 h-4 text-emerald-600" /> Toplam Gelir
+                      </div>
+                      <div className="text-2xl font-black text-emerald-600 mt-1">
+                        {totalIncomeAll.toLocaleString('tr-TR')} ₺
+                      </div>
+                      <div className="text-[11px] text-neutral-400 mt-1">
+                        Aidat/Servis: {totalCollected.toLocaleString('tr-TR')} ₺ • Forma: {totalJerseyPaid.toLocaleString('tr-TR')} ₺ • Ekstra: {totalExtraIncome.toLocaleString('tr-TR')} ₺
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-2xl p-5 border border-red-200">
+                      <div className="text-xs font-bold text-neutral-500 flex items-center gap-1">
+                        <TrendingDown className="w-4 h-4 text-[#dc2626]" /> Toplam Gider
+                      </div>
+                      <div className="text-2xl font-black text-[#dc2626] mt-1">
+                        {totalExpenses.toLocaleString('tr-TR')} ₺
+                      </div>
+                    </div>
+                    <div className="bg-[#0f0f10] text-white rounded-2xl p-5">
+                      <div className="text-xs font-bold text-neutral-400 flex items-center gap-1">
+                        <Wallet className="w-4 h-4 text-[#dc2626]" /> Net Kasa / Bakiye
+                      </div>
+                      <div className="text-2xl font-black mt-1">
+                        {netBalance.toLocaleString('tr-TR')} ₺
+                      </div>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={handleAddFinanceRecord}
+                    className="bg-white rounded-2xl p-5 border space-y-3"
+                  >
+                    <h2 className="font-black">Gelir / Gider Kaydı Ekle</h2>
+                    <div className="grid sm:grid-cols-5 gap-3">
+                      <select
+                        value={finType}
+                        onChange={(e) => setFinType(e.target.value)}
+                        className="px-3 py-2 rounded-xl border text-sm bg-white"
+                      >
+                        <option value="expense">Gider (-)</option>
+                        <option value="income">Ekstra Gelir (+)</option>
+                      </select>
+                      {finType === 'expense' ? (
+                        <select
+                          value={finCategory}
+                          onChange={(e) => setFinCategory(e.target.value)}
+                          className="px-3 py-2 rounded-xl border text-sm bg-white"
+                        >
+                          {EXPENSE_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>{cat}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          disabled
+                          value="Ekstra Gelir"
+                          className="px-3 py-2 rounded-xl border text-sm bg-neutral-50 text-neutral-500"
+                        />
+                      )}
+                      <input
+                        type="number"
+                        required
+                        value={finAmount}
+                        onChange={(e) => setFinAmount(e.target.value)}
+                        placeholder="Tutar (TL)"
+                        className="px-3 py-2 rounded-xl border text-sm"
+                      />
+                      <input
+                        type="date"
+                        required
+                        value={finDate}
+                        onChange={(e) => setFinDate(e.target.value)}
+                        className="px-3 py-2 rounded-xl border text-sm"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-xl bg-[#dc2626] hover:bg-red-700 text-white text-xs font-black"
+                      >
+                        + Kaydet
+                      </button>
+                    </div>
+                    <input
+                      value={finNote}
+                      onChange={(e) => setFinNote(e.target.value)}
+                      placeholder="Açıklama (Örn: Aralık ayı halı saha kirası, servis ödemesi...)"
+                      className="w-full px-3 py-2 rounded-xl border text-sm"
+                    />
+                  </form>
+
+                  {financeRecords.length === 0 ? (
+                    <div className="bg-white p-8 rounded-2xl border text-center text-neutral-500 text-sm">
+                      Henüz ekstra gelir/gider kaydı eklenmemiş.
+                    </div>
+                  ) : (
+                    <div className="bg-white rounded-2xl border overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                        <thead className="bg-neutral-50 text-xs uppercase text-neutral-500">
+                          <tr>
+                            <th className="p-4">Tür</th>
+                            <th className="p-4">Kategori</th>
+                            <th className="p-4">Açıklama</th>
+                            <th className="p-4">Tarih</th>
+                            <th className="p-4">Tutar</th>
+                            <th className="p-4 text-right">Sil</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y">
+                          {financeRecords.map((r) => (
+                            <tr key={r.id}>
+                              <td className="p-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-xs font-black ${
+                                    r.type === 'income'
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : 'bg-red-100 text-red-700'
+                                  }`}
+                                >
+                                  {r.type === 'income' ? 'Gelir' : 'Gider'}
+                                </span>
+                              </td>
+                              <td className="p-4 text-xs font-bold">{r.category}</td>
+                              <td className="p-4 text-xs text-neutral-600">{r.note || '-'}</td>
+                              <td className="p-4 text-xs">{formatDateTR(r.date)}</td>
+                              <td className={`p-4 font-black ${r.type === 'income' ? 'text-emerald-600' : 'text-[#dc2626]'}`}>
+                                {r.type === 'income' ? '+' : '-'}{Number(r.amount).toLocaleString('tr-TR')} ₺
+                              </td>
+                              <td className="p-4 text-right">
+                                <button
+                                  onClick={() => handleDeleteFinanceRecord(r.id)}
+                                  className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2248,6 +2837,7 @@ export default function App() {
                           const fee = getStudentFeeStatus(s);
                           const grp = groups.find((g) => g.id === s.groupId);
                           const waUrl = getWhatsAppReminderUrl(s);
+                          const hasHealth = Boolean(s.healthNote || s.healthReportUrl);
                           return (
                             <tr key={s.id}>
                               <td className="p-4 flex items-center gap-3">
@@ -2269,6 +2859,14 @@ export default function App() {
                                       <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-black">
                                         Servis +{Number(s.shuttleFee) || 0} ₺
                                       </span>
+                                    )}
+                                    {hasHealth && (
+                                      <button
+                                        onClick={() => setHealthModalStudent(s)}
+                                        className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-black inline-flex items-center gap-1 hover:bg-red-200"
+                                      >
+                                        <HeartPulse className="w-3 h-3" /> Sağlık / Rapor
+                                      </button>
                                     )}
                                   </div>
                                   <div className="text-xs text-neutral-500">
@@ -2528,7 +3126,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* MESAJLAR (SOHBET + SİLME) */}
+              {/* MESAJLAR */}
               {adminTab === 'messages' && (
                 <div className="space-y-4">
                   <h2 className="text-lg font-black">Gelen Mesajlar & Sohbetler</h2>
@@ -2698,7 +3296,6 @@ export default function App() {
                     </p>
                   </div>
 
-                  {/* Logo Yükleme */}
                   <div className="flex items-center gap-4 p-4 rounded-2xl bg-neutral-50 border">
                     {siteSettings.logoUrl ? (
                       <img
@@ -2742,7 +3339,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Genel Bilgiler */}
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs font-bold text-neutral-500">Akademi Adı</label>
@@ -2759,7 +3355,6 @@ export default function App() {
                     <input name="seasonBadge" defaultValue={siteSettings.seasonBadge} className="w-full px-3 py-2 rounded-xl border text-sm mt-1" />
                   </div>
 
-                  {/* Ana Sayfa Misyon / Hero */}
                   <div className="space-y-3 pt-2 border-t">
                     <div className="text-sm font-black">Ana Sayfa Hero & Misyon</div>
                     <input name="missionTitle" defaultValue={mission.title} required placeholder="Ana Başlık" className="w-full px-3 py-2 rounded-xl border text-sm" />
@@ -2775,7 +3370,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* İletişim & WhatsApp */}
                   <div className="space-y-3 pt-2 border-t">
                     <div className="text-sm font-black">İletişim & WhatsApp Numaraları</div>
                     <div className="grid sm:grid-cols-3 gap-3">
@@ -2854,6 +3448,45 @@ export default function App() {
       )}
 
       {/* ==================== MODALLAR ==================== */}
+      {healthModalStudent && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center">
+              <h3 className="text-lg font-black flex items-center gap-2">
+                <HeartPulse className="w-5 h-5 text-[#dc2626]" /> {healthModalStudent.name} - Sağlık Bilgisi
+              </h3>
+              <button onClick={() => setHealthModalStudent(null)}><X className="w-5 h-5" /></button>
+            </div>
+            {healthModalStudent.healthNote ? (
+              <div className="p-4 rounded-2xl bg-red-50 border border-red-100 text-sm text-neutral-800">
+                <div className="text-[10px] font-black uppercase text-[#dc2626] mb-1">Veli Notu</div>
+                {healthModalStudent.healthNote}
+              </div>
+            ) : (
+              <div className="text-xs text-neutral-500">Sağlık notu girilmemiş.</div>
+            )}
+            {healthModalStudent.healthReportUrl ? (
+              <div className="space-y-2">
+                <div className="text-xs font-black text-neutral-500 uppercase">Sağlık Raporu</div>
+                <img
+                  src={healthModalStudent.healthReportUrl}
+                  alt="Sağlık Raporu"
+                  className="w-full rounded-2xl border object-contain max-h-[55vh]"
+                />
+              </div>
+            ) : (
+              <div className="text-xs text-neutral-500">Sağlık raporu yüklenmemiş.</div>
+            )}
+            <button
+              onClick={() => setHealthModalStudent(null)}
+              className="w-full py-2.5 rounded-xl bg-[#0f0f10] text-white text-sm font-bold"
+            >
+              Kapat
+            </button>
+          </div>
+        </div>
+      )}
+
       {deleteConfirmStudent && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl text-center">
