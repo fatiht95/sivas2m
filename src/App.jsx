@@ -36,7 +36,8 @@ import {
   Sun,
   Moon,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Wallet
 } from 'lucide-react';
 
 // ==================== FIREBASE BAĞLANTISI ====================
@@ -94,12 +95,14 @@ const getStudentFeeStatus = (student) => {
   const nextRenewalDate = addDaysISO(start, (paidCount + 1) * 30);
   const daysLeft = daysBetween(todayISO(), currentDueDate);
   const isOverdue = daysLeft < 0;
+  const isUpcoming = !isOverdue && daysLeft <= 7;
   return {
     paidCount,
     currentDueDate,
     nextRenewalDate,
     daysLeft,
-    isOverdue
+    isOverdue,
+    isUpcoming
   };
 };
 
@@ -300,8 +303,8 @@ const DEFAULT_ADMINS = [
 
 // ==================== ANA BİLEŞEN ====================
 export default function App() {
-  const [view, setView] = useState('home');
-  const [adminTab, setAdminTab] = useState('overview');
+  const [view, setView] = useState(() => loadStorage('s2m_v4_view', 'home'));
+  const [adminTab, setAdminTab] = useState(() => loadStorage('s2m_v4_admin_tab', 'overview'));
   const [darkMode, setDarkMode] = useState(() => loadStorage('s2m_v4_dark', false));
   const [countdown, setCountdown] = useState(getCountdown);
   const [openFaq, setOpenFaq] = useState(0);
@@ -324,6 +327,9 @@ export default function App() {
   const [sponsors, setSponsors] = useState(() => loadStorage('s2m_v4_sponsors', DEFAULT_SPONSORS));
   const [messages, setMessages] = useState(() => loadStorage('s2m_v4_messages', DEFAULT_MESSAGES));
   const [admins, setAdmins] = useState(() => loadStorage('s2m_v4_admins', DEFAULT_ADMINS));
+  const [cashTransactions, setCashTransactions] = useState(() =>
+    loadStorage('s2m_v4_cash', [])
+  );
 
   // Yönetici Oturumu
   const [currentAdmin, setCurrentAdmin] = useState(() => loadStorage('s2m_v4_session_admin', null));
@@ -355,6 +361,10 @@ export default function App() {
     setToast(msg);
     setTimeout(() => setToast(''), 3000);
   };
+
+  // Görünüm & Sekme Kalıcılık
+  useEffect(() => localStorage.setItem('s2m_v4_view', JSON.stringify(view)), [view]);
+  useEffect(() => localStorage.setItem('s2m_v4_admin_tab', JSON.stringify(adminTab)), [adminTab]);
 
   // Geri Sayım Zamanlayıcısı
   useEffect(() => {
@@ -394,6 +404,7 @@ export default function App() {
           if (data.messages) setMessages(data.messages);
           if (data.admins) setAdmins(data.admins);
           if (data.parentPasswords) setParentPasswords(data.parentPasswords);
+          if (data.cashTransactions) setCashTransactions(data.cashTransactions);
           setTimeout(() => {
             isRemoteUpdate.current = false;
           }, 300);
@@ -424,6 +435,7 @@ export default function App() {
         messages,
         admins,
         parentPasswords,
+        cashTransactions,
         updatedAt: new Date().toISOString()
       }).catch((err) => console.warn('Firestore kaydetme hatası:', err));
     }, 600);
@@ -441,7 +453,8 @@ export default function App() {
     sponsors,
     messages,
     admins,
-    parentPasswords
+    parentPasswords,
+    cashTransactions
   ]);
 
   // localStorage Kayıt
@@ -469,6 +482,10 @@ export default function App() {
   useEffect(() => localStorage.setItem('s2m_v4_sponsors', JSON.stringify(sponsors)), [sponsors]);
   useEffect(() => localStorage.setItem('s2m_v4_messages', JSON.stringify(messages)), [messages]);
   useEffect(() => localStorage.setItem('s2m_v4_admins', JSON.stringify(admins)), [admins]);
+  useEffect(
+    () => localStorage.setItem('s2m_v4_cash', JSON.stringify(cashTransactions)),
+    [cashTransactions]
+  );
   useEffect(
     () => localStorage.setItem('s2m_v4_session_admin', JSON.stringify(currentAdmin)),
     [currentAdmin]
@@ -724,7 +741,7 @@ export default function App() {
             {
               id: 'pay-' + Date.now(),
               date: todayISO(),
-              amount: s.monthlyFee || 2500,
+              amount: Number(s.monthlyFee) || 2500,
               note: count + '. Dönem Aidatı'
             }
           ]
@@ -751,7 +768,28 @@ export default function App() {
         payments: (prev.payments || []).filter((p) => p.id !== paymentId)
       };
     });
-    showToast('Aidat ödemesi silindi ve süre güncellendi.');
+    showToast('Aidat ödemesi silindi ve kasa/özet anında güncellendi.');
+  };
+
+  const handleAddCashTransaction = (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const newTx = {
+      id: 'tx-' + Date.now(),
+      type: f.type.value, // 'income' | 'expense'
+      category: f.category.value,
+      amount: Number(f.amount.value) || 0,
+      date: f.date.value || todayISO(),
+      note: f.note.value.trim()
+    };
+    setCashTransactions((prev) => [newTx, ...prev]);
+    f.reset();
+    showToast(newTx.type === 'expense' ? 'Gider kaydedildi.' : 'Ekstra gelir kaydedildi.');
+  };
+
+  const handleDeleteCashTransaction = (id) => {
+    setCashTransactions((prev) => prev.filter((tx) => tx.id !== id));
+    showToast('Kasa kaydı silindi.');
   };
 
   const handleSaveCoach = (e) => {
@@ -953,7 +991,7 @@ export default function App() {
             {
               id: 'pay-' + Date.now(),
               date: notif.date || todayISO(),
-              amount: notif.amount,
+              amount: Number(notif.amount) || 2500,
               note: notif.note || count + '. Dönem Aidatı (Bildirim)'
             }
           ]
@@ -977,13 +1015,28 @@ export default function App() {
     showToast('IBAN panoya kopyalandı.');
   };
 
-  // Özet İstatistikler
+  // ==================== DİNAMİK FİNANS & ÖZET FORMÜLLERİ ====================
   const overdueStudents = students.filter((s) => getStudentFeeStatus(s).isOverdue);
   const pendingNotifications = paymentNotifications.filter((n) => n.status === 'pending');
+
+  // Otomatik Aidat Geliri: Sadece students[].payments içindeki silinmemiş kayıtların toplamı
   const totalCollected = students.reduce(
     (sum, s) => sum + (s.payments || []).reduce((pSum, p) => pSum + (Number(p.amount) || 0), 0),
     0
   );
+
+  // Manuel Ekstra Gelirler ve Giderler
+  const totalExtraIncome = cashTransactions
+    .filter((tx) => tx.type === 'income')
+    .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+
+  const totalExpense = cashTransactions
+    .filter((tx) => tx.type === 'expense')
+    .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+
+  const totalIncomeAll = totalCollected + totalExtraIncome;
+  const netBalance = totalIncomeAll - totalExpense;
+
   const expectedMonthlyTotal = students.reduce(
     (sum, s) => sum + (Number(s.monthlyFee) || 2500),
     0
@@ -1722,6 +1775,7 @@ export default function App() {
 
                 return (
                   <div className="space-y-6">
+                    {/* Öğrenci Kartı + Fotoğraf Ekleme / Değiştirme */}
                     <div className="bg-white rounded-3xl p-6 border border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="flex items-center gap-4">
                         {selectedStudent.photoUrl ? (
@@ -1740,18 +1794,162 @@ export default function App() {
                           <div className="text-xs text-neutral-500">
                             Veli: <b>{selectedStudent.parentName}</b> • {selectedStudent.parentPhone}
                           </div>
+                          {selectedStudent.birthYear && (
+                            <div className="text-[11px] text-neutral-400 mt-0.5">
+                              Doğum Yılı: <b>{selectedStudent.birthYear}</b>
+                            </div>
+                          )}
                         </div>
                       </div>
-                      <span
-                        className={
-                          'px-3 py-1.5 rounded-full text-xs font-black ' +
-                          (fee.isOverdue
-                            ? 'bg-red-100 text-red-700'
-                            : 'bg-emerald-100 text-emerald-700')
-                        }
-                      >
-                        {fee.isOverdue ? 'Aidat Gecikti' : 'Aidat Güncel'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                        <label className="px-3 py-1.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold cursor-pointer flex items-center gap-1.5 transition-colors">
+                          <Camera className="w-3.5 h-3.5 text-[#dc2626]" />
+                          {selectedStudent.photoUrl ? 'Fotoğrafı Değiştir' : 'Fotoğraf Ekle'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) =>
+                              handlePhotoFileChange(e, (url) => {
+                                setStudents((prev) =>
+                                  prev.map((s) =>
+                                    s.id === selectedStudent.id ? { ...s, photoUrl: url } : s
+                                  )
+                                );
+                                showToast('Öğrenci fotoğrafı güncellendi.');
+                              })
+                            }
+                            className="hidden"
+                          />
+                        </label>
+                        <span
+                          className={
+                            'px-3 py-1.5 rounded-full text-xs font-black ' +
+                            (fee.isOverdue
+                              ? 'bg-red-100 text-red-700'
+                              : fee.isUpcoming
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-700')
+                          }
+                        >
+                          {fee.isOverdue
+                            ? 'Aidat Gecikti (' + Math.abs(fee.daysLeft) + ' gün)'
+                            : fee.isUpcoming
+                            ? 'Aidat Yaklaşıyor (' + fee.daysLeft + ' gün kaldı)'
+                            : 'Aidat Güncel (' + fee.daysLeft + ' gün kaldı)'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Aidat Durumu & Ödenen Dönemler */}
+                    <div className="bg-white rounded-3xl p-6 border border-neutral-200 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <h2 className="font-black text-lg flex items-center gap-2">
+                          <CreditCard className="w-5 h-5 text-[#dc2626]" /> Aidat Durumu & Geçmişi
+                        </h2>
+                        <span
+                          className={
+                            'px-3 py-1 rounded-full text-xs font-black self-start sm:self-auto ' +
+                            (fee.isOverdue
+                              ? 'bg-red-100 text-red-700'
+                              : fee.isUpcoming
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-700')
+                          }
+                        >
+                          {fee.isOverdue
+                            ? 'Ödeme Gecikti'
+                            : fee.isUpcoming
+                            ? 'Yeni Aidat Yaklaşıyor'
+                            : 'Bu Dönem Ödendi'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200">
+                          <div className="text-[11px] font-bold text-neutral-500">Ödenen Dönem</div>
+                          <div className="text-xl font-black text-emerald-600 mt-0.5">
+                            {fee.paidCount} Ay
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200">
+                          <div className="text-[11px] font-bold text-neutral-500">Aylık Aidat</div>
+                          <div className="text-xl font-black mt-0.5">
+                            {(selectedStudent.monthlyFee || 2500).toLocaleString('tr-TR')} ₺
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200">
+                          <div className="text-[11px] font-bold text-neutral-500">Sonraki Ödeme Tarihi</div>
+                          <div className="text-base sm:text-lg font-black mt-0.5">
+                            {formatDateTR(fee.currentDueDate)}
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-2xl bg-neutral-50 border border-neutral-200">
+                          <div className="text-[11px] font-bold text-neutral-500">Kalan Süre</div>
+                          <div
+                            className={
+                              'text-xl font-black mt-0.5 ' +
+                              (fee.isOverdue
+                                ? 'text-red-600'
+                                : fee.isUpcoming
+                                ? 'text-amber-600'
+                                : 'text-emerald-600')
+                            }
+                          >
+                            {fee.isOverdue
+                              ? Math.abs(fee.daysLeft) + ' gün gecikti'
+                              : fee.daysLeft + ' gün'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {fee.isUpcoming && (
+                        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold flex items-center gap-2">
+                          <Clock className="w-4 h-4 shrink-0 text-amber-600" />
+                          <span>
+                            Bir sonraki aidat ödemenizin ({formatDateTR(fee.currentDueDate)}) zamanı yaklaşıyor. Ödemenizi yaptıktan sonra aşağıdan ödeme bildirimi gönderebilirsiniz.
+                          </span>
+                        </div>
+                      )}
+
+                      {fee.isOverdue && (
+                        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                          <span>
+                            Aidat ödeme tarihiniz ({formatDateTR(fee.currentDueDate)}) {Math.abs(fee.daysLeft)} gün geçmiştir. Ödemenizi yaptıysanız lütfen aşağıdan bildirim oluşturun veya Hızlı WhatsApp ile dekont iletin.
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="pt-2 border-t border-neutral-200 space-y-2">
+                        <div className="text-xs font-bold text-neutral-500">
+                          Ödenen Aidat Geçmişi
+                        </div>
+                        {(selectedStudent.payments || []).length === 0 ? (
+                          <div className="text-xs text-neutral-400">
+                            Henüz işlenmiş aidat ödemesi bulunmuyor.
+                          </div>
+                        ) : (
+                          <div className="grid sm:grid-cols-2 gap-2">
+                            {selectedStudent.payments.map((p) => (
+                              <div
+                                key={p.id}
+                                className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                                  <div>
+                                    <div className="font-bold">{p.note}</div>
+                                    <div className="text-neutral-500">{formatDateTR(p.date)}</div>
+                                  </div>
+                                </div>
+                                <span className="font-black text-emerald-700 shrink-0">
+                                  {p.amount} ₺ Ödendi
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     <div className="grid md:grid-cols-2 gap-6">
@@ -1979,6 +2177,7 @@ export default function App() {
                   { id: 'overview', label: 'Özet' },
                   { id: 'groups', label: 'Gruplar' },
                   { id: 'students', label: 'Öğrenciler & Aidat' },
+                  { id: 'cash', label: 'Gelir & Gider (Kasa)' },
                   { id: 'notifications', label: 'Ödeme Bildirimleri (' + pendingNotifications.length + ')' },
                   { id: 'coaches', label: 'Antrenörler' },
                   { id: 'sponsors', label: 'Sponsorlar' },
@@ -2016,25 +2215,187 @@ export default function App() {
                     </div>
                   </div>
                   <div className="bg-white rounded-2xl p-5 border border-neutral-200">
-                    <div className="text-xs font-bold text-neutral-500">Toplam Tahsilat</div>
+                    <div className="text-xs font-bold text-neutral-500">Aidat Tahsilatı</div>
                     <div className="text-3xl font-black text-emerald-600 mt-1">
                       {totalCollected.toLocaleString('tr-TR')} ₺
                     </div>
                   </div>
                   <div className="bg-white rounded-2xl p-5 border border-neutral-200">
-                    <div className="text-xs font-bold text-neutral-500">Geciken Aidat</div>
-                    <div className="text-3xl font-black text-[#dc2626] mt-1">
-                      {overdueStudents.length}
-                      <span className="block text-xs font-bold text-red-500 mt-0.5">
-                        {overdueTotalAmount.toLocaleString('tr-TR')} ₺
-                      </span>
+                    <div className="text-xs font-bold text-neutral-500">Toplam Gider</div>
+                    <div className="text-3xl font-black text-red-600 mt-1">
+                      {totalExpense.toLocaleString('tr-TR')} ₺
                     </div>
                   </div>
                   <div className="bg-white rounded-2xl p-5 border border-neutral-200">
-                    <div className="text-xs font-bold text-neutral-500">Bekleyen Bildirim</div>
-                    <div className="text-3xl font-black text-amber-600 mt-1">
-                      {pendingNotifications.length}
+                    <div className="text-xs font-bold text-neutral-500">Net Kasa</div>
+                    <div
+                      className={
+                        'text-3xl font-black mt-1 ' +
+                        (netBalance >= 0 ? 'text-emerald-600' : 'text-[#dc2626]')
+                      }
+                    >
+                      {netBalance.toLocaleString('tr-TR')} ₺
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* GELİR & GİDER (KASA) */}
+              {adminTab === 'cash' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-black flex items-center gap-2">
+                        <Wallet className="w-5 h-5 text-[#dc2626]" /> Gelir & Gider (Kasa) Yönetimi
+                      </h2>
+                      <p className="text-xs text-neutral-500">
+                        Bu bölüm yalnızca yöneticilere özeldir. Veliler göremez. Aidat silindiğinde toplam otomatik güncellenir.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Canlı Formül Kartları */}
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="bg-white rounded-2xl p-5 border border-neutral-200">
+                      <div className="text-xs font-bold text-neutral-500">Otomatik Aidat Geliri</div>
+                      <div className="text-2xl font-black text-emerald-600 mt-1">
+                        {totalCollected.toLocaleString('tr-TR')} ₺
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-2xl p-5 border border-neutral-200">
+                      <div className="text-xs font-bold text-neutral-500">Ekstra Gelirler</div>
+                      <div className="text-2xl font-black text-blue-600 mt-1">
+                        {totalExtraIncome.toLocaleString('tr-TR')} ₺
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-2xl p-5 border border-neutral-200">
+                      <div className="text-xs font-bold text-neutral-500">Toplam Giderler</div>
+                      <div className="text-2xl font-black text-red-600 mt-1">
+                        {totalExpense.toLocaleString('tr-TR')} ₺
+                      </div>
+                    </div>
+                    <div className="bg-[#0f0f10] text-white rounded-2xl p-5 border border-neutral-800">
+                      <div className="text-xs font-bold text-neutral-400">Net Kasa (Gelir - Gider)</div>
+                      <div
+                        className={
+                          'text-2xl font-black mt-1 ' +
+                          (netBalance >= 0 ? 'text-emerald-400' : 'text-red-400')
+                        }
+                      >
+                        {netBalance.toLocaleString('tr-TR')} ₺
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Yeni Gelir / Gider Ekleme Formu */}
+                  <form
+                    onSubmit={handleAddCashTransaction}
+                    className="bg-white rounded-2xl p-6 border border-neutral-200 space-y-4"
+                  >
+                    <h3 className="font-black text-base">Yeni Kasa Kaydı Ekle</h3>
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                      <select name="type" required className="px-3 py-2.5 rounded-xl border text-sm font-bold">
+                        <option value="expense">Gider (-)</option>
+                        <option value="income">Ekstra Gelir (+)</option>
+                      </select>
+                      <select name="category" required className="px-3 py-2.5 rounded-xl border text-sm">
+                        <option value="Halı Saha Kirası">Halı Saha Kirası</option>
+                        <option value="Servis Ücreti">Servis Ücreti</option>
+                        <option value="Forma / Malzeme">Forma / Malzeme</option>
+                        <option value="Antrenör Ödemesi">Antrenör Ödemesi</option>
+                        <option value="Sponsorluk / Bağış">Sponsorluk / Bağış</option>
+                        <option value="Diğer">Diğer</option>
+                      </select>
+                      <input
+                        name="amount"
+                        type="number"
+                        required
+                        min="1"
+                        placeholder="Tutar (TL)"
+                        className="px-3 py-2.5 rounded-xl border text-sm"
+                      />
+                      <input
+                        name="date"
+                        type="date"
+                        required
+                        defaultValue={todayISO()}
+                        className="px-3 py-2.5 rounded-xl border text-sm"
+                      />
+                      <input
+                        name="note"
+                        required
+                        placeholder="Açıklama"
+                        className="px-3 py-2.5 rounded-xl border text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="px-6 py-2.5 rounded-xl bg-[#dc2626] hover:bg-red-700 text-white text-sm font-black"
+                    >
+                      Kaydet
+                    </button>
+                  </form>
+
+                  {/* Kasa Hareket Listesi */}
+                  <div className="bg-white rounded-2xl border overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="bg-neutral-50 text-xs uppercase text-neutral-500">
+                        <tr>
+                          <th className="p-4">Tarih</th>
+                          <th className="p-4">Tür</th>
+                          <th className="p-4">Kategori</th>
+                          <th className="p-4">Açıklama</th>
+                          <th className="p-4 text-right">Tutar</th>
+                          <th className="p-4 text-right">Sil</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {cashTransactions.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="p-6 text-center text-neutral-500 text-xs">
+                              Henüz ekstra gelir veya gider kaydı eklenmemiş.
+                            </td>
+                          </tr>
+                        ) : (
+                          cashTransactions.map((tx) => (
+                            <tr key={tx.id}>
+                              <td className="p-4 text-xs">{formatDateTR(tx.date)}</td>
+                              <td className="p-4 text-xs">
+                                <span
+                                  className={
+                                    'px-2.5 py-1 rounded-full font-black ' +
+                                    (tx.type === 'expense'
+                                      ? 'bg-red-100 text-red-700'
+                                      : 'bg-emerald-100 text-emerald-700')
+                                  }
+                                >
+                                  {tx.type === 'expense' ? 'Gider' : 'Ekstra Gelir'}
+                                </span>
+                              </td>
+                              <td className="p-4 text-xs font-bold">{tx.category}</td>
+                              <td className="p-4 text-xs">{tx.note}</td>
+                              <td
+                                className={
+                                  'p-4 text-right text-xs font-black ' +
+                                  (tx.type === 'expense' ? 'text-red-600' : 'text-emerald-600')
+                                }
+                              >
+                                {tx.type === 'expense' ? '-' : '+'}
+                                {Number(tx.amount).toLocaleString('tr-TR')} ₺
+                              </td>
+                              <td className="p-4 text-right">
+                                <button
+                                  onClick={() => handleDeleteCashTransaction(tx.id)}
+                                  className="p-1.5 rounded-lg text-red-600 hover:bg-red-50"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
@@ -2212,6 +2573,8 @@ export default function App() {
                                     'px-2 py-1 rounded-full font-black ' +
                                     (fee.isOverdue
                                       ? 'bg-red-100 text-red-700'
+                                      : fee.isUpcoming
+                                      ? 'bg-amber-100 text-amber-800'
                                       : 'bg-emerald-100 text-emerald-700')
                                   }
                                 >
