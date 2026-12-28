@@ -308,7 +308,7 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(() => loadStorage('s2m_v4_dark', false));
   const [countdown, setCountdown] = useState(getCountdown);
   const [openFaq, setOpenFaq] = useState(0);
-
+  const [activeSlide, setActiveSlide] = useState(0);
   // Kalıcı Veriler
   const [mission, setMission] = useState(() => loadStorage('s2m_v4_mission', DEFAULT_MISSION));
   const [siteSettings, setSiteSettings] = useState(() =>
@@ -369,6 +369,14 @@ export default function App() {
   // Geri Sayım Zamanlayıcısı
   useEffect(() => {
     const id = setInterval(() => setCountdown(getCountdown()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Otomatik Vitrin Geçişi (4.5 saniyede bir)
+  useEffect(() => {
+    const id = setInterval(() => {
+      setActiveSlide((prev) => (prev + 1) % 4);
+    }, 4500);
     return () => clearInterval(id);
   }, []);
 
@@ -1055,6 +1063,35 @@ export default function App() {
   const fatihWaNumber = siteSettings.whatsapp2 || '90' + normalizePhone(siteSettings.phone2);
   const demirWaNumber = siteSettings.whatsapp1 || '90' + normalizePhone(siteSettings.phone1);
 
+  const heroSlides = [
+    {
+      num: '01',
+      tag: 'Eğitim',
+      title: 'Yaş Grubuna Özel Bilimsel Program',
+      desc: '6–13 yaş arası her öğrencimiz için temel teknik, pas, şut, top kontrolü ve oyun zekası odaklı antrenman planı.'
+    },
+    {
+      num: '02',
+      tag: 'Tesis',
+      title: 'Metropol Halısaha Kapalı Tesis',
+      desc: 'Üniversite Yolu üzeri Metropol Halısaha’da soğuk, yağmur ve kardan etkilenmeden dört mevsim güvenli eğitim.'
+    },
+    {
+      num: '03',
+      tag: 'Servis',
+      title: 'Güvenli & Adres Takipli Servis',
+      desc: 'Talep eden velilerimiz için gidiş-dönüş planlı servis desteğiyle çocuklarımız antrenmana güvenle ulaşır.'
+    },
+    {
+      num: '04',
+      tag: 'Gelişim',
+      title: 'Disiplin & Birebir Takip',
+      desc: 'Cumartesi - Pazar 1 saat 15 dakikalık antrenmanlarla özgüven, koordinasyon ve takım oyunu gelişimi.'
+    }
+  ];
+
+  const currentSlide = heroSlides[activeSlide];
+
   return (
     <div
       className={
@@ -1091,6 +1128,29 @@ export default function App() {
           50% { box-shadow: 0 0 20px 4px rgba(220, 38, 38, 0.65); }
         }
         .s2m-glow { animation: s2mGlow 2.2s ease-in-out infinite; }
+        @keyframes s2mMarquee {
+          0% { transform: translateX(0%); }
+          100% { transform: translateX(-50%); }
+        }
+        .s2m-marquee {
+          display: flex;
+          width: max-content;
+          animation: s2mMarquee 22s linear infinite;
+        }
+        @keyframes s2mProgress {
+          0% { width: 0%; }
+          100% { width: 100%; }
+        }
+        .s2m-progress {
+          animation: s2mProgress 4.5s linear forwards;
+        }
+        @keyframes s2mFadeUp {
+          0% { opacity: 0; transform: translateY(8px); }
+          100% { opacity: 1; transform: translateY(0); }
+        }
+        .s2m-fade-up {
+          animation: s2mFadeUp 0.4s ease-out;
+        }
       `}</style>
 
       {/* Toast */}
@@ -1204,37 +1264,37 @@ export default function App() {
                 {/* Canlı Geri Sayım Sayacı */}
                 {!countdown.started ? (
                   <div className="space-y-2 pt-1">
-                    <div className="text-[11px] font-black uppercase tracking-widest text-red-400">
-                      Yeni Sezon Başlangıcına Kalan Süre (9 Ocak 2027 Cumartesi • 11:45)
+                    <div className="text-[11px] font-black uppercase tracking-widest text-neutral-400">
+                      Yeni Sezon Başlangıcına Kalan Süre
                     </div>
-                    <div className="inline-grid grid-cols-4 gap-2 sm:gap-3">
+                    <div className="grid grid-cols-4 gap-2 sm:gap-3 max-w-md">
                       {[
-                        { v: String(countdown.days).padStart(2, '0'), l: 'Gün' },
-                        { v: String(countdown.hours).padStart(2, '0'), l: 'Saat' },
-                        { v: String(countdown.minutes).padStart(2, '0'), l: 'Dakika' },
-                        { v: String(countdown.seconds).padStart(2, '0'), l: 'Saniye' }
-                      ].map((c) => (
+                        { label: 'Gün', value: countdown.days },
+                        { label: 'Saat', value: countdown.hours },
+                        { label: 'Dakika', value: countdown.minutes },
+                        { label: 'Saniye', value: countdown.seconds }
+                      ].map((item) => (
                         <div
-                          key={c.l}
-                          className="bg-neutral-900/90 border border-neutral-800 rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3 text-center min-w-[68px]"
+                          key={item.label}
+                          className="bg-neutral-900 border border-neutral-800 rounded-2xl p-3 text-center"
                         >
-                          <div className="text-xl sm:text-2xl font-black text-white tabular-nums">
-                            {c.v}
+                          <div className="text-2xl sm:text-3xl font-black text-white tabular-nums">
+                            {String(item.value).padStart(2, '0')}
                           </div>
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
-                            {c.l}
+                          <div className="text-[10px] font-bold uppercase text-neutral-400 mt-0.5">
+                            {item.label}
                           </div>
                         </div>
                       ))}
                     </div>
                   </div>
                 ) : (
-                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-black">
-                    Yeni Sezon Başladı! Kayıtlarımız devam ediyor.
+                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-black">
+                    <CheckCircle className="w-4 h-4" /> Yeni Sezon Başladı!
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-3 pt-1">
+                <div className="flex flex-wrap gap-3 pt-2">
                   <button
                     onClick={() => setView('parent')}
                     className="px-6 py-3 rounded-2xl bg-[#dc2626] hover:bg-red-700 text-white font-black text-sm transition-all shadow-lg"
@@ -1250,25 +1310,71 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-neutral-900/80 border border-neutral-800 rounded-3xl p-6 sm:p-8 space-y-5">
-                <div className="flex items-center gap-3">
-                  <Trophy className="w-8 h-8 text-[#dc2626]" />
-                  <div>
-                    <div className="text-xs text-neutral-400 font-bold uppercase">Eğitim Odaklı</div>
-                    <div className="text-xl font-black">6–13 Yaş Futbol Okulu</div>
+              <div className="bg-neutral-900/90 border border-neutral-800 rounded-3xl p-6 sm:p-8 space-y-6 relative overflow-hidden">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <Trophy className="w-8 h-8 text-[#dc2626]" />
+                    <div>
+                      <div className="text-[11px] text-neutral-400 font-bold uppercase tracking-widest">
+                        Öne Çıkanlar
+                      </div>
+                      <div className="text-lg font-black">
+                        {currentSlide.num} / 04 • {currentSlide.tag}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {heroSlides.map((sl, i) => (
+                      <button
+                        key={sl.num}
+                        type="button"
+                        onClick={() => setActiveSlide(i)}
+                        className={
+                          'px-2.5 py-1 rounded-lg text-[11px] font-black transition-all ' +
+                          (activeSlide === i
+                            ? 'bg-[#dc2626] text-white'
+                            : 'bg-neutral-800 text-neutral-400 hover:text-white')
+                        }
+                      >
+                        {sl.num}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <ul className="space-y-3">
-                  {mission.points.map((pt, i) => (
-                    <li key={i} className="flex items-start gap-2.5 text-sm text-neutral-200">
-                      <CheckCircle className="w-4 h-4 text-[#dc2626] shrink-0 mt-0.5" />
-                      <span>{pt}</span>
-                    </li>
-                  ))}
-                </ul>
+
+                <div key={activeSlide} className="s2m-fade-up min-h-[116px] space-y-2">
+                  <h3 className="text-2xl font-black text-white">{currentSlide.title}</h3>
+                  <p className="text-sm text-neutral-300 leading-relaxed">{currentSlide.desc}</p>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="h-1 w-full bg-neutral-800 rounded-full overflow-hidden">
+                    <div key={activeSlide} className="h-full bg-[#dc2626] s2m-progress" />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-neutral-400 font-bold">
+                    <span>Üniversite Yolu üzeri Metropol Halısaha</span>
+                    <span>Otomatik Geçiş</span>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
+
+          {/* Kırmızı Akan Bilgi Şeridi (Marquee) */}
+          <div className="bg-[#dc2626] text-white py-3 overflow-hidden border-y border-red-700">
+            <div className="s2m-marquee flex items-center gap-8 text-xs sm:text-sm font-black uppercase tracking-widest whitespace-nowrap">
+              {[0, 1].map((dup) => (
+                <div key={dup} className="flex items-center gap-8">
+                  <span>• 6–13 YAŞ FUTBOL OKULU</span>
+                  <span>• ÜNİVERSİTE YOLU ÜZERİ METROPOL HALISAHA</span>
+                  <span>• HAFTA SONU ANTRENMAN (KIŞ 11:45–13:00)</span>
+                  <span>• SERVİS İMKANI</span>
+                  <span>• SEZON AÇILIŞI: 9 OCAK 2027 CUMARTESİ 11:45</span>
+                  <span>• SİVAS 2M FUTBOL OKULU</span>
+                </div>
+              ))}
+            </div>
+          </div>
 
           {/* Gruplar */}
           <section className="max-w-7xl mx-auto px-4 py-16">
