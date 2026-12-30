@@ -3169,6 +3169,35 @@ export default function App() {
               <h3 className="text-lg font-black">{sponsorModal.data ? 'Sponsoru Düzenle' : 'Yeni Sponsor'}</h3>
               <button type="button" onClick={() => setSponsorModal({ open: false, data: null })}><X className="w-5 h-5" /></button>
             </div>
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-neutral-50 border">
+              {sponsorLogoPreview ? (
+                <img src={sponsorLogoPreview} alt="Logo" className="w-12 h-12 rounded-xl object-contain border bg-white p-1" />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-[#0f0f10] text-white flex items-center justify-center">
+                  <Camera className="w-5 h-5" />
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <label className="px-3 py-1.5 rounded-lg bg-[#0f0f10] text-white text-xs font-bold cursor-pointer">
+                  Logo / Fotoğraf Seç
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handlePhotoFileChange(e, setSponsorLogoPreview)}
+                    className="hidden"
+                  />
+                </label>
+                {sponsorLogoPreview && (
+                  <button
+                    type="button"
+                    onClick={() => setSponsorLogoPreview('')}
+                    className="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-600 text-xs font-bold"
+                  >
+                    Kaldır
+                  </button>
+                )}
+              </div>
+            </div>
             <input name="name" required defaultValue={sponsorModal.data?.name || ''} placeholder="Sponsor Firma Adı" className="w-full px-3 py-2 rounded-xl border text-sm" />
             <input name="tier" required defaultValue={sponsorModal.data?.tier || 'Resmi Sponsor'} placeholder="Sponsorluk Türü" className="w-full px-3 py-2 rounded-xl border text-sm" />
             <input name="website" defaultValue={sponsorModal.data?.website || ''} placeholder="Web Sitesi / Instagram" className="w-full px-3 py-2 rounded-xl border text-sm" />
